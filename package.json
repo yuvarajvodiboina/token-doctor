@@ -1,0 +1,44 @@
+{
+  "name": "token-doctor",
+  "version": "0.1.0",
+  "description": "Find out why your AI coding agent burns tokens, and what to change. Reads local Claude Code logs; nothing leaves your machine.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuvarajvodiboina/token-doctor.git"
+  },
+  "homepage": "https://github.com/yuvarajvodiboina/token-doctor#readme",
+  "bugs": {
+    "url": "https://github.com/yuvarajvodiboina/token-doctor/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "ai-agents",
+    "tokens",
+    "cost",
+    "prompt-caching",
+    "llm",
+    "cli"
+  ],
+  "type": "module",
+  "bin": {
+    "token-doctor": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,194 @@
+import { readPricePerToken, writePricePerToken } from './pricing.ts';
+import type { Call, Chain, Finding, ToolUse } from './types.ts';
+
+export interface DetectOptions {
+  /** Only report findings at or after this time (epoch ms). Earlier calls still give context. */
+  sinceMs: number;
+  /** Tool results at or above this many tokens count as large output. */
+  minOutputTokens: number;
+}
+
+/** Below this, a lost prefix is too small to matter. */
+const MIN_PREFIX = 2000;
+const SPECIFIC_REASONS = new Set(['system_changed', 'tools_changed', 'messages_changed', 'model_changed']);
+const FIVE_MIN = 5 * 60_000;
+const GENERATED = /\.(png|jpe?g|gif|webp|pdf|svg)$/i;
+const ONE_HOUR = 60 * 60_000;
+
+const short = (s: string, n = 60): string => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** The TTL the previous call's cache entry most likely has. */
+function ttlOf(c: Call): number {
+  return c.cacheWrite1h > c.cacheWrite5m ? ONE_HOUR : FIVE_MIN;
+}
+
+/**
+ * Cache rebuilds and idle expiry. A healthy turn reads everything cached so far and writes
+ * only the new tail; a broken one writes most of the prefix again at the write price.
+ */
+export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
+  const out: Finding[] = [];
+  for (let i = 1; i < chain.calls.length; i++) {
+    const c = chain.calls[i]!;
+    const prev = chain.calls[i - 1]!;
+    if (c.ts < opt.sinceMs || c.afterCompaction) continue;
+    const prevCached = prev.cacheRead + prev.cacheWrite;
+    if (prevCached < MIN_PREFIX) continue;
+
+    const specific = c.missReason && SPECIFIC_REASONS.has(c.missReason);
+    const rewrote = c.cacheRead < 0.5 * prevCached && c.cacheWrite >= 0.5 * prevCached;
+    if (!specific && !rewrote) continue;
+
+    const missed = c.missTokens ?? Math.min(prevCached, c.cacheWrite);
+    if (missed < MIN_PREFIX) continue;
+    const wp = writePricePerToken(c);
+    const rp = readPricePerToken(c.model);
+    const cost = wp !== undefined && rp !== undefined ? missed * (wp - rp) : 0;
+    const gap = c.ts - prev.ts;
+
+    let kind: Finding['kind'] = 'cache_rebuild';
+    let group: string;
+    if (specific) group = c.missReason!;
+    else if (gap >= ttlOf(prev)) {
+      kind = 'idle_expiry';
+      group = ttlOf(prev) === ONE_HOUR ? '1h' : '5m';
+    } else if (prev.model !== c.model) group = 'model_changed';
+    else if (prev.version && c.version && prev.version !== c.version) group = 'version_changed';
+    else group = 'unknown';
+
+    const mins = Math.round(gap / 60_000);
+    const pause = mins >= 2880 ? `${Math.round(mins / 1440)} day` : mins >= 120 ? `${Math.round(mins / 60)} hour` : `${mins} min`;
+    out.push({
+      key: `miss|${c.id}`,
+      kind,
+      group,
+      costUsd: cost,
+      tokens: missed,
+      sessionId: chain.sessionId,
+      project: chain.project,
+      ts: c.ts,
+      detail:
+        kind === 'idle_expiry'
+          ? `${k(missed)} tokens rewritten after a ${pause} pause`
+          : `${k(missed)} tokens rewritten${mins >= 1 ? ` (${mins} min after the previous turn)` : ''}`,
+    });
+  }
+  return out;
+}
+
+/** Tokens of a result times the price of writing it once and reading it on every later turn. */
+function carryCost(chain: Chain, idx: number, tokens: number): { cost: number; turns: number } {
+  const c = chain.calls[idx]!;
+  let turns = 0;
+  for (let j = idx + 1; j < chain.calls.length && !chain.calls[j]!.afterCompaction; j++) turns++;
+  const wp = writePricePerToken(c);
+  const rp = readPricePerToken(c.model);
+  if (wp === undefined || rp === undefined) return { cost: 0, turns };
+  return { cost: tokens * (wp + rp * turns), turns };
+}
+
+function toolIndex(chain: Chain): Map<string, ToolUse> {
+  const m = new Map<string, ToolUse>();
+  for (const c of chain.calls) for (const t of c.toolUses) m.set(t.id, t);
+  return m;
+}
+
+/** "npm test", "git diff", "Read", "mcp__github__get_file"… */
+export function toolLabel(t: ToolUse | undefined): string {
+  if (!t) return 'unknown tool';
+  if (t.name === 'Bash' && t.command) {
+    // Skip leading "cd <dir> &&" (quoted paths included) and sudo, to get the real command.
+    const cmd = t.command.replace(/^(\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*|\s*sudo\s+)+/, '');
+    const words = cmd.split(/\s+/).filter(Boolean);
+    return words.slice(0, words[0] && /^(npm|pnpm|yarn|npx|git|cargo|go|python3?|uv|docker|make)$/.test(words[0]) ? 2 : 1).join(' ');
+  }
+  return t.name;
+}
+
+/** Big tool results that stay in context, and are paid for again, on every later turn. */
+export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] {
+  const tools = toolIndex(chain);
+  const out: Finding[] = [];
+  chain.calls.forEach((c, idx) => {
+    if (c.ts < opt.sinceMs) return;
+    for (const r of c.incoming) {
+      if (r.tokens < opt.minOutputTokens) continue;
+      const t = tools.get(r.toolUseId);
+      // Reading a file in full is covered by the repeated-read detector when it is wasteful.
+      if (t?.name === 'Read') continue;
+      const { cost, turns } = carryCost(chain, idx, r.tokens);
+      const label = toolLabel(t);
+      out.push({
+        key: `large|${r.toolUseId}`,
+        kind: 'large_output',
+        group: label,
+        costUsd: cost,
+        tokens: r.tokens,
+        sessionId: chain.sessionId,
+        project: chain.project,
+        ts: c.ts,
+        detail: `${label}: ${k(r.tokens)} tokens, carried ${turns} more turn${turns === 1 ? '' : 's'}${t?.command ? ` — ${short(t.command)}` : ''}`,
+      });
+    }
+  });
+  return out;
+}
+
+/**
+ * A file read again with no edit by the agent in between. Shell commands can change files
+ * too, so this is a strong hint rather than proof.
+ */
+export function detectRepeatedReads(chain: Chain, opt: DetectOptions): Finding[] {
+  const resultAt = new Map<string, { idx: number; tokens: number }>();
+  chain.calls.forEach((c, idx) => c.incoming.forEach((r) => resultAt.set(r.toolUseId, { idx, tokens: r.tokens })));
+
+  const out: Finding[] = [];
+  let seen = new Map<string, number>(); // read key -> times read since the last edit
+  for (const c of chain.calls) {
+    if (c.afterCompaction) seen = new Map(); // re-reading after compaction is expected
+    for (const t of c.toolUses) {
+      // A shell command that names the file may have rewritten it (a screenshot, a build output).
+      // Images and PDFs are usually regenerated by scripts (screenshots, renders), so any
+      // shell command in between counts as a possible change for them.
+      if (t.command) {
+        for (const key of [...seen.keys()]) {
+          const name = key.split('#')[0]!.split('/').pop()!;
+          if ((name && t.command.includes(name)) || GENERATED.test(name)) seen.delete(key);
+        }
+        continue;
+      }
+      if (!t.filePath) continue;
+      if (t.name !== 'Read') {
+        const base = t.filePath;
+        for (const key of [...seen.keys()]) if (key === base || key.startsWith(base + '#')) seen.delete(key);
+        continue;
+      }
+      const times = (seen.get(t.filePath) ?? 0) + 1;
+      seen.set(t.filePath, times);
+      if (times < 2) continue;
+      const res = resultAt.get(t.id);
+      if (!res || res.tokens < 200) continue;
+      const at = chain.calls[res.idx]!;
+      if (at.ts < opt.sinceMs) continue;
+      const { cost } = carryCost(chain, res.idx, res.tokens);
+      const file = t.filePath.split('#')[0]!;
+      out.push({
+        key: `read|${t.id}`,
+        kind: 'repeated_read',
+        group: file,
+        costUsd: cost,
+        tokens: res.tokens,
+        sessionId: chain.sessionId,
+        project: chain.project,
+        ts: at.ts,
+        detail: `${file.split('/').slice(-2).join('/')} read ${times}× without an edit in between (${k(res.tokens)} tokens)`,
+      });
+    }
+  }
+  return out;
+}
+
+export function detectAll(chain: Chain, opt: DetectOptions): Finding[] {
+  return [...detectCacheMisses(chain, opt), ...detectLargeOutputs(chain, opt), ...detectRepeatedReads(chain, opt)];
+}
