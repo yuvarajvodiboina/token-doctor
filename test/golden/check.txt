@@ -1,0 +1,18 @@
+FAIL  Spend Dec 1-7: $4.12 (limit $1.00)
+PASS  Waste Dec 1-7: $1.38 (limit $100.00)
+FAIL  Waste share Dec 1-7: 33.5% (limit 10.0%)
+
+---
+::error title=token-doctor::Spend Dec 1-7: $4.12 (limit $1.00)
+::notice title=token-doctor::Waste Dec 1-7: $1.38 (limit $100.00)
+::error title=token-doctor::Waste share Dec 1-7: 33.5%25 (limit 10.0%25)
+
+---
+### Token budget Dec 1-7
+
+| Check | Actual | Limit | Result |
+|---|---|---|---|
+| Spend | $4.12 | $1.00 | **Fail** |
+| Waste | $1.38 | $100.00 | Pass |
+| Waste share | 33.5% | 10.0% | **Fail** |
+

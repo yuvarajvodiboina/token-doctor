@@ -33,7 +33,7 @@ export interface HookOptions {
 export const defaultStateFile = (): string =>
   path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'token-doctor', 'hook-state.json');
 
-type Usage = Pick<Call, 'ts' | 'model' | 'input' | 'cacheRead' | 'cacheWrite' | 'cacheWrite5m' | 'cacheWrite1h' | 'output'>;
+type Usage = Pick<Call, 'ts' | 'model' | 'input' | 'cacheRead' | 'cacheWrite' | 'cacheWrite5m' | 'cacheWrite1h' | 'output' | 'fast'>;
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 
@@ -74,13 +74,15 @@ export function lastUsage(file: string, maxBytes = 16 * 1024 * 1024): Usage | un
         const u = m.usage;
         return {
           ts: Date.parse(o.timestamp) || 0,
-          model: String(m.model ?? 'unknown'),
+          model: typeof m.model === 'string' ? m.model : 'unknown',
           input: num(u.input_tokens),
           cacheRead: num(u.cache_read_input_tokens),
           cacheWrite: num(u.cache_creation_input_tokens),
           cacheWrite5m: num(u.cache_creation?.ephemeral_5m_input_tokens),
           cacheWrite1h: num(u.cache_creation?.ephemeral_1h_input_tokens),
           output: num(u.output_tokens),
+          // Fast mode is a session setting, so the next request is likely fast too: twice the price.
+          fast: u.speed === 'fast',
         };
       }
     }
@@ -130,7 +132,7 @@ export function expiry(input: HookInput, now: number): Expiry | undefined {
   if (typeof input.estimated_cache_write_usd === 'number') {
     return { idleMs, tokens, extraUsd: input.estimated_cache_write_usd, lastTs: last.ts };
   }
-  const r = ratesFor({ model: last.model, ts: now, input: 0, cacheRead: tokens, cacheWrite: 0 });
+  const r = ratesFor({ model: last.model, ts: now, input: 0, cacheRead: tokens, cacheWrite: 0, fast: last.fast });
   if (!r) return { idleMs, tokens, extraUsd: 0, lastTs: last.ts };
   const write = life.label === '1h' ? r.write1h : r.write5m;
   return { idleMs, tokens, extraUsd: tokens * (write - r.cacheRead), lastTs: last.ts };

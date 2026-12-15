@@ -73,8 +73,16 @@ export class Transcript {
   }
 }
 
+const made: string[] = [];
+// Remove every temporary folder when the test process ends, so test runs leave nothing behind.
+process.on('exit', () => {
+  for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+});
+
 export function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'token-doctor-test-'));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'token-doctor-test-'));
+  made.push(d);
+  return d;
 }
 
 export function write(dir: string, rel: string, t: Transcript): string {

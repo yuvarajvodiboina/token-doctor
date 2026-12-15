@@ -146,6 +146,8 @@ npm run build      # emits dist/ for publishing
 node src/cli.ts --since 7d
 ```
 
+`test/golden.test.ts` runs fixed logs for all three agents (`test/fixtures/golden`) through every output and compares the result with the files in `test/golden/`. After a change that is meant to alter the output, check the numbers, then refresh them with `UPDATE_GOLDEN=1 npm test`.
+
 ## Roadmap
 
 - OpenCode and Cursor log readers

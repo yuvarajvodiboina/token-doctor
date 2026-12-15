@@ -1,0 +1,191 @@
+{
+  "summary": {
+    "sessions": 3,
+    "chains": 3,
+    "calls": 7,
+    "costUsd": 1.3447500000000001,
+    "unpricedCalls": 0,
+    "unpricedModels": [],
+    "inputTokens": 440900,
+    "cacheReadTokens": 271000,
+    "cacheWriteTokens": 0,
+    "outputTokens": 2390,
+    "firstTs": 1796378403000,
+    "lastTs": 1796479260000,
+    "agents": {
+      "claude": {
+        "sessions": 1,
+        "calls": 2,
+        "costUsd": 0.06225
+      },
+      "codex": {
+        "sessions": 1,
+        "calls": 3,
+        "costUsd": 0.1247
+      },
+      "gemini": {
+        "sessions": 1,
+        "calls": 2,
+        "costUsd": 1.1578000000000002
+      }
+    }
+  },
+  "days": [
+    {
+      "day": "2026-12-04",
+      "costUsd": 0.1247,
+      "wasteUsd": 0.074095
+    },
+    {
+      "day": "2026-12-05",
+      "costUsd": 1.22005,
+      "wasteUsd": 0.0172
+    },
+    {
+      "day": "2026-12-06",
+      "costUsd": 0,
+      "wasteUsd": 0
+    },
+    {
+      "day": "2026-12-07",
+      "costUsd": 0,
+      "wasteUsd": 0
+    }
+  ],
+  "sessions": [
+    {
+      "sessionId": "cx-1",
+      "agent": "codex",
+      "project": "/work/api",
+      "calls": 3,
+      "costUsd": 0.1247,
+      "wasteUsd": 0.074095,
+      "firstTs": 1796378403000,
+      "lastTs": 1796381160000,
+      "topKind": "idle_expiry"
+    },
+    {
+      "sessionId": "g-1",
+      "agent": "gemini",
+      "project": "gemini project b2f2bb12",
+      "calls": 2,
+      "costUsd": 1.1578000000000002,
+      "wasteUsd": 0.0172,
+      "firstTs": 1796457660000,
+      "lastTs": 1796457720000,
+      "topKind": "large_output"
+    },
+    {
+      "sessionId": "sess-c",
+      "agent": "claude",
+      "project": "/work/shop",
+      "calls": 2,
+      "costUsd": 0.06225,
+      "wasteUsd": 0,
+      "firstTs": 1796479200000,
+      "lastTs": 1796479260000
+    }
+  ],
+  "comparison": {
+    "spendUsd": 1.3447500000000001,
+    "previousSpendUsd": 2.7709699999999997,
+    "wasteUsd": 0.09129499999999999,
+    "previousWasteUsd": 1.286212,
+    "wasteShare": 0.06788994236846996,
+    "previousWasteShare": 0.46417391743685427,
+    "savedUsd": 0.5329028754732098,
+    "causes": [
+      {
+        "key": "idle_expiry|",
+        "costUsd": 0.05718999999999999,
+        "previousUsd": 0.45918,
+        "title": "Cache expired while idle"
+      },
+      {
+        "key": "cache_rebuild|tools_changed",
+        "costUsd": 0,
+        "previousUsd": 0.39,
+        "title": "Cache rebuilt: tool list changed"
+      },
+      {
+        "key": "cache_rebuild|model_changed",
+        "costUsd": 0,
+        "previousUsd": 0.23399999999999999,
+        "title": "Cache rebuilt: model switched"
+      },
+      {
+        "key": "large_output|",
+        "costUsd": 0.034104999999999996,
+        "previousUsd": 0.15195999999999998,
+        "title": "Large tool output carried forward"
+      },
+      {
+        "key": "repeated_read|",
+        "costUsd": 0,
+        "previousUsd": 0.05107199999999999,
+        "title": "Same file read again"
+      }
+    ]
+  },
+  "waste": [
+    {
+      "title": "Cache expired while idle",
+      "why": "The cache lives about 30 minutes after its last use. The first turn after a longer pause re-sends the whole conversation at full price.",
+      "fix": "After a long break, start a new session for the next task instead of continuing a long one.",
+      "kind": "idle_expiry",
+      "group": "",
+      "costUsd": 0.05718999999999999,
+      "tokens": 30100,
+      "count": 1,
+      "sessions": 1,
+      "examples": [
+        {
+          "key": "miss|r3",
+          "kind": "idle_expiry",
+          "group": "30m",
+          "costUsd": 0.05718999999999999,
+          "tokens": 30100,
+          "sessionId": "cx-1",
+          "project": "/work/api",
+          "ts": 1796381160000,
+          "detail": "30.1k tokens rewritten after a 45 min pause"
+        }
+      ]
+    },
+    {
+      "title": "Large tool output carried forward",
+      "why": "Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.",
+      "fix": "Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.",
+      "kind": "large_output",
+      "group": "",
+      "costUsd": 0.034104999999999996,
+      "tokens": 16350,
+      "count": 2,
+      "sessions": 2,
+      "examples": [
+        {
+          "key": "large|gt1",
+          "kind": "large_output",
+          "group": "python train.py",
+          "costUsd": 0.0172,
+          "tokens": 6300,
+          "sessionId": "g-1",
+          "project": "gemini project b2f2bb12",
+          "ts": 1796457720000,
+          "detail": "python train.py: 6.3k tokens, carried 0 more turns — python train.py --epochs 3"
+        },
+        {
+          "key": "large|k1",
+          "kind": "large_output",
+          "group": "cargo build",
+          "costUsd": 0.016905,
+          "tokens": 10050,
+          "sessionId": "cx-1",
+          "project": "/work/api",
+          "ts": 1796378460000,
+          "detail": "cargo build: 10.1k tokens, carried 1 more turn — cargo build --release"
+        }
+      ]
+    }
+  ]
+}

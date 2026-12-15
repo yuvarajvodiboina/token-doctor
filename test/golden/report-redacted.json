@@ -1,0 +1,303 @@
+{
+  "summary": {
+    "sessions": 5,
+    "chains": 6,
+    "calls": 21,
+    "costUsd": 4.11572,
+    "unpricedCalls": 0,
+    "unpricedModels": [],
+    "inputTokens": 440905,
+    "cacheReadTokens": 437800,
+    "cacheWriteTokens": 258950,
+    "outputTokens": 7580,
+    "firstTs": 1796202000000,
+    "lastTs": 1796479260000,
+    "agents": {
+      "claude": {
+        "sessions": 3,
+        "calls": 16,
+        "costUsd": 2.8332199999999994
+      },
+      "codex": {
+        "sessions": 1,
+        "calls": 3,
+        "costUsd": 0.1247
+      },
+      "gemini": {
+        "sessions": 1,
+        "calls": 2,
+        "costUsd": 1.1578000000000002
+      }
+    }
+  },
+  "days": [
+    {
+      "day": "2026-12-01",
+      "costUsd": 0,
+      "wasteUsd": 0
+    },
+    {
+      "day": "2026-12-02",
+      "costUsd": 1.48637,
+      "wasteUsd": 1.0522119999999997
+    },
+    {
+      "day": "2026-12-03",
+      "costUsd": 1.2846000000000002,
+      "wasteUsd": 0.23399999999999999
+    },
+    {
+      "day": "2026-12-04",
+      "costUsd": 0.1247,
+      "wasteUsd": 0.074095
+    },
+    {
+      "day": "2026-12-05",
+      "costUsd": 1.22005,
+      "wasteUsd": 0.0172
+    },
+    {
+      "day": "2026-12-06",
+      "costUsd": 0,
+      "wasteUsd": 0
+    },
+    {
+      "day": "2026-12-07",
+      "costUsd": 0,
+      "wasteUsd": 0
+    }
+  ],
+  "sessions": [
+    {
+      "sessionId": "",
+      "agent": "claude",
+      "project": "project 1",
+      "calls": 12,
+      "costUsd": 1.57437,
+      "wasteUsd": 1.0522119999999997,
+      "firstTs": 1796202000000,
+      "lastTs": 1796284800000,
+      "topKind": "idle_expiry"
+    },
+    {
+      "sessionId": "",
+      "agent": "claude",
+      "project": "project 2",
+      "calls": 2,
+      "costUsd": 1.1966,
+      "wasteUsd": 0.23399999999999999,
+      "firstTs": 1796313600000,
+      "lastTs": 1796313660000,
+      "topKind": "cache_rebuild"
+    },
+    {
+      "sessionId": "",
+      "agent": "codex",
+      "project": "project 4",
+      "calls": 3,
+      "costUsd": 0.1247,
+      "wasteUsd": 0.074095,
+      "firstTs": 1796378403000,
+      "lastTs": 1796381160000,
+      "topKind": "idle_expiry"
+    },
+    {
+      "sessionId": "",
+      "agent": "gemini",
+      "project": "project 3",
+      "calls": 2,
+      "costUsd": 1.1578000000000002,
+      "wasteUsd": 0.0172,
+      "firstTs": 1796457660000,
+      "lastTs": 1796457720000,
+      "topKind": "large_output"
+    },
+    {
+      "sessionId": "",
+      "agent": "claude",
+      "project": "project 1",
+      "calls": 2,
+      "costUsd": 0.06225,
+      "wasteUsd": 0,
+      "firstTs": 1796479200000,
+      "lastTs": 1796479260000
+    }
+  ],
+  "waste": [
+    {
+      "title": "Cache expired while idle",
+      "why": "The cache expires after 5 minutes to 1 hour without use, depending on the agent. The first turn after a longer pause re-sends the whole conversation at full price.",
+      "fix": "After a long break, start a new session for the next task instead of continuing a long one.",
+      "kind": "idle_expiry",
+      "group": "",
+      "costUsd": 0.51637,
+      "tokens": 99700,
+      "count": 3,
+      "sessions": 2,
+      "examples": [
+        {
+          "key": "miss|a6",
+          "kind": "idle_expiry",
+          "group": "1h",
+          "costUsd": 0.42197999999999997,
+          "tokens": 54100,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796209800000,
+          "detail": "54.1k tokens rewritten after a 2 hour pause"
+        },
+        {
+          "key": "miss|r3",
+          "kind": "idle_expiry",
+          "group": "30m",
+          "costUsd": 0.05718999999999999,
+          "tokens": 30100,
+          "sessionId": "",
+          "project": "project 4",
+          "ts": 1796381160000,
+          "detail": "30.1k tokens rewritten after a 45 min pause"
+        },
+        {
+          "key": "miss|s3",
+          "kind": "idle_expiry",
+          "group": "5m",
+          "costUsd": 0.037200000000000004,
+          "tokens": 15500,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796204580000,
+          "detail": "15.5k tokens rewritten after a 12 min pause"
+        }
+      ]
+    },
+    {
+      "title": "Cache rebuilt: tool list changed",
+      "why": "Tools sit at the very start of the request; adding or removing one rewrites the whole conversation.",
+      "fix": "Connect or disconnect MCP servers and plugins before starting a task, not in the middle of one.",
+      "kind": "cache_rebuild",
+      "group": "tools_changed",
+      "costUsd": 0.39,
+      "tokens": 50000,
+      "count": 1,
+      "sessions": 1,
+      "examples": [
+        {
+          "key": "miss|a7",
+          "kind": "cache_rebuild",
+          "group": "tools_changed",
+          "costUsd": 0.39,
+          "tokens": 50000,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796209920000,
+          "detail": "50.0k tokens rewritten (2 min after the previous turn)"
+        }
+      ]
+    },
+    {
+      "title": "Cache rebuilt: model switched",
+      "why": "Each model has its own cache, so switching models mid-session re-sends the whole conversation.",
+      "fix": "Pick the model at the start of a task. For a quick question on another model, use a new session.",
+      "kind": "cache_rebuild",
+      "group": "model_changed",
+      "costUsd": 0.23399999999999999,
+      "tokens": 30000,
+      "count": 1,
+      "sessions": 1,
+      "examples": [
+        {
+          "key": "miss|d2",
+          "kind": "cache_rebuild",
+          "group": "model_changed",
+          "costUsd": 0.23399999999999999,
+          "tokens": 30000,
+          "sessionId": "",
+          "project": "project 2",
+          "ts": 1796313660000,
+          "detail": "30.0k tokens rewritten (1 min after the previous turn)"
+        }
+      ]
+    },
+    {
+      "title": "Large tool output carried forward",
+      "why": "Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.",
+      "fix": "Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.",
+      "kind": "large_output",
+      "group": "",
+      "costUsd": 0.18606499999999998,
+      "tokens": 37550,
+      "count": 4,
+      "sessions": 3,
+      "examples": [
+        {
+          "key": "large|ta1",
+          "kind": "large_output",
+          "group": "npm test",
+          "costUsd": 0.09090000000000001,
+          "tokens": 12100,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796202060000,
+          "detail": "npm test: 12.1k tokens, carried 5 more turns"
+        },
+        {
+          "key": "large|ta3",
+          "kind": "large_output",
+          "group": "mcp__github__search_code",
+          "costUsd": 0.06105999999999999,
+          "tokens": 9100,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796202180000,
+          "detail": "mcp__github__search_code: 9.1k tokens, carried 3 more turns"
+        },
+        {
+          "key": "large|gt1",
+          "kind": "large_output",
+          "group": "python file",
+          "costUsd": 0.0172,
+          "tokens": 6300,
+          "sessionId": "",
+          "project": "project 3",
+          "ts": 1796457720000,
+          "detail": "python file: 6.3k tokens, carried 0 more turns"
+        },
+        {
+          "key": "large|k1",
+          "kind": "large_output",
+          "group": "cargo build",
+          "costUsd": 0.016905,
+          "tokens": 10050,
+          "sessionId": "",
+          "project": "project 4",
+          "ts": 1796378460000,
+          "detail": "cargo build: 10.1k tokens, carried 1 more turn"
+        }
+      ]
+    },
+    {
+      "title": "Same file read again",
+      "why": "The agent read a file it had already read, with nothing changing it in between, adding another full copy to the context.",
+      "fix": "Ask for line ranges, or keep key facts about large files in CLAUDE.md.",
+      "kind": "repeated_read",
+      "group": "",
+      "costUsd": 0.05107199999999999,
+      "tokens": 6080,
+      "count": 1,
+      "sessions": 1,
+      "examples": [
+        {
+          "key": "read|ta4",
+          "kind": "repeated_read",
+          "group": "file 1",
+          "costUsd": 0.05107199999999999,
+          "tokens": 6080,
+          "sessionId": "",
+          "project": "project 1",
+          "ts": 1796202240000,
+          "detail": "file 1 read 2× without an edit in between (6.1k tokens)"
+        }
+      ]
+    }
+  ]
+}

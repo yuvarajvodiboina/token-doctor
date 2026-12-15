@@ -1,6 +1,6 @@
 import { contextSize } from './parse.ts';
 import { cacheLifetime, readPricePerToken, writePricePerToken } from './pricing.ts';
-import type { Call, Chain, Finding, ToolUse } from './types.ts';
+import type { Chain, Finding, ToolUse } from './types.ts';
 
 export interface DetectOptions {
   /** Only report findings at or after this time (epoch ms). Earlier calls still give context. */

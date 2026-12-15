@@ -3,29 +3,19 @@ import path from 'node:path';
 import readline from 'node:readline';
 import zlib from 'node:zlib';
 import type { Readable } from 'node:stream';
+import { noBom, walkFiles } from '../walk.ts';
 import type { Call, Chain, ToolResult, ToolUse } from '../types.ts';
 
 /** Every Codex rollout under codexHome/sessions and archived_sessions; a plain copy wins over .zst. */
 export function findCodexFiles(codexHome: string): string[] {
   const out = new Map<string, string>();
-  const walk = (d: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
+  const rollout = (name: string): boolean => name.startsWith('rollout-') && /\.jsonl(\.zst)?$/.test(name);
+  for (const sub of ['sessions', 'archived_sessions']) {
+    for (const p of walkFiles(path.join(codexHome, sub), rollout)) {
+      const key = p.replace(/\.zst$/, '');
+      if (!out.has(key) || !p.endsWith('.zst')) out.set(key, p);
     }
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.startsWith('rollout-') && /\.jsonl(\.zst)?$/.test(e.name)) {
-        const key = p.replace(/\.zst$/, '');
-        if (!out.has(key) || !p.endsWith('.zst')) out.set(key, p);
-      }
-    }
-  };
-  walk(path.join(codexHome, 'sessions'));
-  walk(path.join(codexHome, 'archived_sessions'));
+  }
   return [...out.values()].sort();
 }
 
@@ -127,7 +117,12 @@ export async function parseCodexFile(file: string): Promise<Chain | undefined> {
 
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   try {
-    for await (const line of rl) {
+    let first = true;
+    for await (let line of rl) {
+      if (first) {
+        line = noBom(line);
+        first = false;
+      }
       if (!line || skip(line)) continue;
       let o: any;
       try {

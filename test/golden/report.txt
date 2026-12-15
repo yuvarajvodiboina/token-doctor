@@ -1,0 +1,41 @@
+Token Doctor · Claude Code + Codex + Gemini CLI · 5 sessions · Dec 2 – Dec 5
+Spend $4.12 API-equivalent · 1.1M tokens · cache hit 38%
+Claude Code $2.83 · Codex $0.12 · Gemini CLI $1.16
+
+Top waste  $1.38 · 33% of spend
+
+1  Cache expired while idle  $0.52  3× in 2 sessions · 99.7k tokens
+   The cache expires after 5 minutes to 1 hour without use, depending on the agent. The first turn after a longer pause re-sends the whole conversation at full price.
+   Fix: After a long break, start a new session for the next task instead of continuing a long one.
+   - 12/2/2026, 11:10:00 AM · shop · 54.1k tokens rewritten after a 2 hour pause · $0.42
+   - 12/4/2026, 10:46:00 AM · api · 30.1k tokens rewritten after a 45 min pause · $0.06
+   - 12/2/2026, 9:43:00 AM · shop · 15.5k tokens rewritten after a 12 min pause · $0.04
+
+2  Cache rebuilt: tool list changed  $0.39  1× in 1 session · 50.0k tokens
+   Tools sit at the very start of the request; adding or removing one rewrites the whole conversation.
+   Fix: Connect or disconnect MCP servers and plugins before starting a task, not in the middle of one.
+   - 12/2/2026, 11:12:00 AM · shop · 50.0k tokens rewritten (2 min after the previous turn) · $0.39
+
+3  Cache rebuilt: model switched  $0.23  1× in 1 session · 30.0k tokens
+   Each model has its own cache, so switching models mid-session re-sends the whole conversation.
+   Fix: Pick the model at the start of a task. For a quick question on another model, use a new session.
+   - 12/3/2026, 4:01:00 PM · blog · 30.0k tokens rewritten (1 min after the previous turn) · $0.23
+
+4  Large tool output carried forward  $0.19  4× in 3 sessions · 37.5k tokens
+   Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.
+   · npm test ×1 · 12.1k tokens · $0.09
+   · mcp__github__search_code ×1 · 9.1k tokens · $0.06
+   · python train.py ×1 · 6.3k tokens · $0.02
+   Fix: Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.
+   - 12/2/2026, 9:01:00 AM · shop · npm test: 12.1k tokens, carried 5 more turns — cd /work/shop && npm test -- --all · $0.09
+   - 12/2/2026, 9:03:00 AM · shop · mcp__github__search_code: 9.1k tokens, carried 3 more turns · $0.06
+   - 12/5/2026, 8:02:00 AM · gemini project b2f2bb12 · python train.py: 6.3k tokens, carried 0 more turns — python train.py --epochs 3 · $0.02
+   - 12/4/2026, 10:01:00 AM · api · cargo build: 10.1k tokens, carried 1 more turn — cargo build --release · $0.02
+
+5  Same file read again  $0.05  1× in 1 session · 6.1k tokens
+   The agent read a file it had already read, with nothing changing it in between, adding another full copy to the context.
+   · src/big.ts: 1 extra read · 6.1k tokens · $0.05
+   Fix: Ask for line ranges, or keep key facts about large files in CLAUDE.md.
+   - 12/2/2026, 9:04:00 AM · shop · src/big.ts read 2× without an edit in between (6.1k tokens) · $0.05
+
+Costs are at API list prices; on a subscription they show what drains your usage limits.

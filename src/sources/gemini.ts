@@ -2,32 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Call, Chain, ToolResult, ToolUse } from '../types.ts';
+import { noBom, walkFiles } from '../walk.ts';
 
 /** Gemini CLI chat logs: <home>/tmp/<project hash>/chats/**.jsonl (and legacy .json). */
 export function findGeminiFiles(geminiHome: string): string[] {
-  const out: string[] = [];
   const tmp = path.join(geminiHome, 'tmp');
-  let projects: fs.Dirent[];
+  let projects: string[];
   try {
-    projects = fs.readdirSync(tmp, { withFileTypes: true });
+    projects = fs.readdirSync(tmp);
   } catch {
-    return out;
+    return [];
   }
-  const walk = (d: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile() && /\.jsonl?$/.test(e.name)) out.push(p);
-    }
-  };
-  for (const pr of projects) if (pr.isDirectory()) walk(path.join(tmp, pr.name, 'chats'));
-  return out.sort();
+  return projects.flatMap((name) => walkFiles(path.join(tmp, name, 'chats'), (f) => /\.jsonl?$/.test(f))).sort();
 }
 
 /** Gemini CLI names a project by the SHA-256 of its root path. */
@@ -44,7 +30,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 export async function parseGeminiFile(file: string, knownDirs: Map<string, string>): Promise<Chain | undefined> {
   let text: string;
   try {
-    text = await fs.promises.readFile(file, 'utf8');
+    text = noBom(await fs.promises.readFile(file, 'utf8'));
   } catch {
     return undefined;
   }

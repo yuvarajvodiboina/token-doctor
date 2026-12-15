@@ -1,0 +1,4 @@
+{"systemMessage":"Token Doctor: this session's prompt cache had expired (idle 2 hours), so this message re-sends 10k tokens (about $0.16 more than with a warm cache). After a long break, a new session is cheaper for a new task."}
+{"decision":"block","reason":"Token Doctor: this session's prompt cache expired 2 hours ago, so this message would re-send 10k tokens (about $0.16 more than with a warm cache). Send it again to go ahead, or run /clear first to start fresh."}
+{"systemMessage":"Token Doctor: this session's prompt cache expired 2 hours ago, so your next message re-sends 10k tokens (about $0.16 more than with a warm cache). For a new task, a new session is cheaper."}
+null

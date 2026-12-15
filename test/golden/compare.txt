@@ -1,0 +1,19 @@
+Token Doctor · Claude Code + Codex + Gemini CLI · 3 sessions · Dec 4 – Dec 5
+Spend $1.34 API-equivalent · 714.3k tokens · cache hit 38%
+Claude Code $0.06 · Codex $0.12 · Gemini CLI $1.16
+vs Dec 1-3: spend $2.77 → $1.34 (-51%) · waste 46% → 7% of spend · ≈ $0.53 saved by better habits
+
+Top waste  $0.09 · 7% of spend
+
+1  Cache expired while idle  $0.06 (was $0.46, -88%)  1× in 1 session · 30.1k tokens
+   The cache lives about 30 minutes after its last use. The first turn after a longer pause re-sends the whole conversation at full price.
+   Fix: After a long break, start a new session for the next task instead of continuing a long one.
+
+2  Large tool output carried forward  $0.03 (was $0.15, -78%)  2× in 2 sessions · 16.4k tokens
+   Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.
+   · python train.py ×1 · 6.3k tokens · $0.02
+   · cargo build ×1 · 10.1k tokens · $0.02
+   Fix: Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.
+
+Costs are at API list prices; on a subscription they show what drains your usage limits.
+Run with --details for examples, or --json for machine-readable output.

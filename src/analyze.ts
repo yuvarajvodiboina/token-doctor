@@ -57,6 +57,8 @@ export interface Analysis {
   toMs: number;
   /** Compressed Codex logs this Node version cannot read. */
   skipped: number;
+  /** Log files that could not be opened or read (permissions, for example). */
+  unreadable: number;
 }
 
 /** Everything parsed once, so several time windows can be cut from it. */
@@ -64,6 +66,7 @@ export interface Collected {
   chains: Chain[];
   findings: Finding[];
   skipped: number;
+  unreadable: number;
 }
 
 // Cache rebuilds are split by reason because each reason has its own fix.
@@ -202,8 +205,15 @@ export async function collect(opt: AnalyzeOptions): Promise<Collected> {
   const chains: Chain[] = [];
   const findings = new Map<string, Finding>();
   let done = 0;
+  let unreadable = 0;
   for (const f of files) {
-    const ch = await reader.read(f);
+    let ch: Chain | undefined;
+    try {
+      ch = await reader.read(f);
+    } catch {
+      // One unreadable file (permissions, removed mid-scan) must not stop the whole report.
+      unreadable++;
+    }
     opt.onProgress?.(++done, files.length);
     if (!ch) continue;
     if (opt.project && !ch.project.includes(opt.project)) continue;
@@ -214,7 +224,7 @@ export async function collect(opt: AnalyzeOptions): Promise<Collected> {
     chains.push(ch);
   }
   markDuplicates(chains);
-  return { chains, findings: [...findings.values()], skipped };
+  return { chains, findings: [...findings.values()], skipped, unreadable };
 }
 
 /** The analysis of one time window [fromMs, toMs). */
@@ -276,6 +286,7 @@ export function windowOf(col: Collected, fromMs: number, toMs = Infinity): Analy
     fromMs,
     toMs,
     skipped: col.skipped,
+    unreadable: col.unreadable,
   };
 }
 

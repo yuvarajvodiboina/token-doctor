@@ -429,7 +429,7 @@ test('--out into a folder that does not exist gives a plain error and exit 2', (
 
 import { markDuplicates, summarize } from '../src/analyze.ts';
 import { parseSince } from '../src/since.ts';
-import { clean } from '../src/report.ts';
+import { clean, plain, render } from '../src/report.ts';
 import { parseFile } from '../src/parse.ts';
 
 test('--since rejects a bare number, US dates and impossible dates instead of guessing', () => {
@@ -474,7 +474,7 @@ test('a response copied into a resumed session with zeroed usage is counted at i
   assert.equal(s.calls, 1);
   assert.equal(s.inputTokens, 1000);
   assert.deepEqual(Object.keys(s.agents), ['claude']);
-  assert.equal(windowOf({ chains, findings: [], skipped: 0 }, 0).sessions[0]!.sessionId, 'original');
+  assert.equal(windowOf({ chains, findings: [], skipped: 0, unreadable: 0 }, 0).sessions[0]!.sessionId, 'original');
 });
 
 test('daily rows: one per calendar day when clocks go back (New York, November)', () => {
@@ -482,7 +482,7 @@ test('daily rows: one per calendar day when clocks go back (New York, November)'
   process.env.TZ = 'America/New_York';
   try {
     const calls = Array.from({ length: 30 }, (_, d) => call({ id: 'c' + d, ts: new Date(2026, 9, 20 + d, 23, 30).getTime(), input: 1e6 }));
-    const a = windowOf({ chains: [{ agent: 'claude', file: 'f', sessionId: 's', project: '/p', isSubagent: false, calls }], findings: [], skipped: 0 }, new Date(2026, 9, 20).getTime(), new Date(2026, 10, 19).getTime());
+    const a = windowOf({ chains: [{ agent: 'claude', file: 'f', sessionId: 's', project: '/p', isSubagent: false, calls }], findings: [], skipped: 0, unreadable: 0 }, new Date(2026, 9, 20).getTime(), new Date(2026, 10, 19).getTime());
     assert.equal(a.days.length, 30);
     assert.equal(a.days.at(-1)!.day, '2026-11-18');
     assert.ok(a.days.every((d) => d.costUsd > 0));
@@ -541,4 +541,138 @@ test('Gemini: prompt tokens of built-in tools count as input', async () => {
 test('the empty report names the agents searched', () => {
   const r = spawnSync(process.execPath, [CLI, '--agent', 'codex', '--codex-dir', tempDir()], { encoding: 'utf8' });
   assert.match(r.stdout, /^No Codex activity found/);
+});
+
+// ---------- deep scan, round 3
+
+import { findLogFiles } from '../src/parse.ts';
+
+const usageLine = (id: string) =>
+  JSON.stringify({ type: 'assistant', sessionId: 's-' + id, timestamp: '2026-12-10T10:00:00Z', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1000, output_tokens: 10 } } });
+
+test('an unreadable log file is skipped and counted instead of stopping the report', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root can read any file');
+  const dir = tempDir();
+  fs.mkdirSync(path.join(dir, 'p'));
+  fs.writeFileSync(path.join(dir, 'p', 'ok.jsonl'), usageLine('ok'));
+  fs.writeFileSync(path.join(dir, 'p', 'locked.jsonl'), usageLine('locked'));
+  fs.chmodSync(path.join(dir, 'p', 'locked.jsonl'), 0);
+  try {
+    const col = await collect({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 });
+    assert.equal(col.unreadable, 1);
+    assert.deepEqual(col.chains.map((c) => c.calls[0]!.id), ['ok']);
+    assert.match(render(windowOf(col, 0), { top: 5, details: false, sinceLabel: 'x', style: plain }), /1 log file could not be read/);
+  } finally {
+    fs.chmodSync(path.join(dir, 'p', 'locked.jsonl'), 0o600);
+  }
+});
+
+test('log files: a byte order mark, links to files and folders, and link loops', async () => {
+  const dir = tempDir();
+  const elsewhere = tempDir();
+  fs.mkdirSync(path.join(dir, 'p'));
+  fs.writeFileSync(path.join(dir, 'p', 'bom.jsonl'), '﻿' + usageLine('bom'));
+  fs.writeFileSync(path.join(elsewhere, 'f.jsonl'), usageLine('linked-file'));
+  fs.mkdirSync(path.join(elsewhere, 'proj'));
+  fs.writeFileSync(path.join(elsewhere, 'proj', 'g.jsonl'), usageLine('linked-dir'));
+  fs.symlinkSync(path.join(elsewhere, 'f.jsonl'), path.join(dir, 'p', 'link.jsonl'));
+  fs.symlinkSync(path.join(elsewhere, 'f.jsonl'), path.join(dir, 'p', 'same-file-again.jsonl'));
+  fs.symlinkSync(path.join(elsewhere, 'proj'), path.join(dir, 'linked-proj'));
+  fs.symlinkSync(dir, path.join(dir, 'p', 'loop'));
+  fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, 'p', 'broken.jsonl'));
+  assert.equal(findLogFiles(dir).length, 3, 'each real file once, the loop and the broken link skipped');
+  const col = await collect({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 });
+  assert.deepEqual(col.chains.flatMap((c) => c.calls.map((x) => x.id)).sort(), ['bom', 'linked-dir', 'linked-file']);
+});
+
+test('tool output tokens may be up to 2x the 4-characters-per-token estimate', () => {
+  const ch = {
+    agent: 'claude' as const, file: 'f', sessionId: 's', project: '/p', isSubagent: false,
+    calls: [call({ id: 'a', cacheRead: 10_000, output: 100 }), call({ id: 'b', cacheRead: 10_100, cacheWrite: 30_000, incoming: [{ toolUseId: 't', weight: 10_000, tokens: 0 }] })],
+  };
+  attributeResults(ch);
+  assert.equal(ch.calls[1]!.incoming[0]!.tokens, 20_000);
+});
+
+test('Anthropic prices match the published list (input, output, cache read per million tokens)', () => {
+  const list: Array<[string, number, number, number]> = [
+    ['claude-fable-5-2', 8, 40, 0.2], ['claude-mythos-5-2', 8, 40, 0.2], ['claude-fable-5-1', 10, 50, 0.25], ['claude-fable-5', 10, 50, 1],
+    ['claude-opus-5-5', 4, 20, 0.2], ['claude-opus-5', 5, 25, 0.5], ['claude-opus-4-8', 5, 25, 0.5], ['claude-opus-4-7', 5, 25, 0.5],
+    ['claude-opus-4-6', 5, 25, 0.5], ['claude-opus-4-5-20251101', 5, 25, 0.5], ['claude-opus-4-1-20250805', 15, 75, 1.5], ['claude-opus-4-20250514', 15, 75, 1.5],
+    ['claude-sonnet-5-5', 2, 10, 0.1], ['claude-sonnet-5', 2, 10, 0.2], ['claude-sonnet-4-6', 3, 15, 0.3], ['claude-sonnet-4-5-20250929', 3, 15, 0.3],
+    ['claude-haiku-5-5', 0.1, 0.5, 0.01], ['claude-haiku-4-5-20251001', 1, 5, 0.1],
+  ];
+  for (const [model, input, output, read] of list) {
+    const r = ratesFor(call({ model, input: 1000 }))!;
+    assert.deepEqual([r.input, r.output, r.cacheRead].map((x) => +(x * 1e6).toFixed(6)), [input, output, read], model);
+    near(r.write5m, r.input * 1.25, 1e-15);
+    near(r.write1h, r.input * 2, 1e-15);
+  }
+});
+
+// ---------- gaps found by mutation testing
+
+test('CLAUDE.md: our block is replaced in place, keeping the text before and after it exactly', () => {
+  const old = fix.claudeMdBlock(['old tip']);
+  const md = `# Project\n\nIntro line.\n\n${old}\n\n## Notes\nkeep me\n`;
+  const next = fix.claudeMdBlock(['new tip']);
+  assert.equal(fix.withBlock(md, next), `# Project\n\nIntro line.\n\n${next}\n\n## Notes\nkeep me\n`);
+  assert.equal(fix.withBlock('', next), `${next}\n`);
+  assert.equal(fix.withBlock('# Mine\n\n\n', next), `# Mine\n\n${next}\n`);
+});
+
+test('fix: large-output waste is split exactly into shell commands and MCP tools; built-in tools count as neither', () => {
+  const f = (group: string, costUsd: number) => ({ key: group, kind: 'large_output' as const, group, costUsd, tokens: 1, sessionId: 's', project: '', ts: 0, detail: '' });
+  const a: any = { groups: [{ kind: 'large_output', group: '', costUsd: 3.75, findings: [f('npm test', 1), f('mcp__github__search', 2), f('WebFetch', 0.5), f('unknown tool', 0.25)] }, { kind: 'idle_expiry', group: '1h', costUsd: 9, findings: [f('1h', 9)] }] };
+  assert.deepEqual(fix.outputWaste(a), { shell: 1, mcp: 2 });
+  const tips = (kind: string, costUsd: number) => fix.tipsFor({ groups: [{ kind, group: '', costUsd, findings: [] }] } as any).length;
+  assert.deepEqual([tips('large_output', 0.5), tips('large_output', 0.49), tips('repeated_read', 0.5), tips('cache_rebuild', 0.5), tips('cache_rebuild', 0.49), tips('idle_expiry', 99)], [1, 0, 1, 1, 0, 0]);
+});
+
+test('repeated reads: different ranges are different reads, an edit resets ranged reads, tiny results are ignored', async () => {
+  const dir = tempDir();
+  const read = (id: string, input: Record<string, unknown>) => ({ id, name: 'Read', input: { file_path: '/w/a.ts', ...input } });
+  const t = new Transcript('s', '/w')
+    .assistant('m1', '2026-12-01T10:00:00Z', { write: 10_000 }, { tools: [read('r1', { offset: 1, limit: 100 })] })
+    .toolResult('r1', '2026-12-01T10:00:01Z', tokensOf(3000))
+    .assistant('m2', '2026-12-01T10:00:02Z', { read: 10_000, write: 3000 }, { tools: [read('r2', { offset: 200, limit: 100 })] })
+    .toolResult('r2', '2026-12-01T10:00:03Z', tokensOf(3000))
+    .assistant('m3', '2026-12-01T10:00:04Z', { read: 13_000, write: 3000 }, { tools: [{ id: 'e1', name: 'Edit', input: { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' } }] })
+    .toolResult('e1', '2026-12-01T10:00:05Z', 'ok')
+    .assistant('m4', '2026-12-01T10:00:06Z', { read: 16_000, write: 10 }, { tools: [read('r3', { offset: 1, limit: 100 })] })
+    .toolResult('r3', '2026-12-01T10:00:07Z', tokensOf(3000))
+    .assistant('m5', '2026-12-01T10:00:08Z', { read: 16_010, write: 3000 }, { tools: [read('r4', { offset: 1, limit: 100 })] })
+    .toolResult('r4', '2026-12-01T10:00:09Z', tokensOf(3000))
+    .assistant('m6', '2026-12-01T10:00:10Z', { read: 19_010, write: 3000 }, { tools: [{ id: 'r5', name: 'Read', input: { file_path: '/w/tiny.ts' } }] })
+    .toolResult('r5', '2026-12-01T10:00:11Z', tokensOf(100))
+    .assistant('m7', '2026-12-01T10:00:12Z', { read: 22_010, write: 100 }, { tools: [{ id: 'r6', name: 'Read', input: { file_path: '/w/tiny.ts' } }] })
+    .toolResult('r6', '2026-12-01T10:00:13Z', tokensOf(100))
+    .assistant('m8', '2026-12-01T10:00:14Z', { read: 22_110, write: 100 });
+  write(dir, 'p/s.jsonl', t);
+  const a = await analyze({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 });
+  const reads = a.groups.filter((g) => g.kind === 'repeated_read').flatMap((g) => g.findings);
+  assert.deepEqual(reads.map((f) => [f.key, f.tokens]), [['read|r4', 3000]], 'only the same range read twice after the edit');
+});
+
+test('cache misses smaller than 2000 tokens are not reported, even when the server names a reason', () => {
+  const ch = { agent: 'claude' as const, file: 'f', sessionId: 's', project: '', isSubagent: false, calls: [call({ id: 'a', cacheRead: 50_000 }), call({ id: 'b', ts: Date.parse('2026-12-10T10:00:10Z'), cacheRead: 48_500, cacheWrite: 1_500, missReason: 'tools_changed', missTokens: 1_500 })] };
+  assert.deepEqual(detectCacheMisses(ch, { sinceMs: 0, minOutputTokens: 2000 }), []);
+  ch.calls[1]!.missTokens = 2_000;
+  assert.equal(detectCacheMisses(ch, { sinceMs: 0, minOutputTokens: 2000 }).length, 1);
+});
+
+test('hook: quiet unless both the token and the dollar thresholds are met; uses Claude Code figures without a transcript', () => {
+  const dir = tempDir();
+  const f = path.join(dir, 's.jsonl');
+  fs.writeFileSync(f, new Transcript('s').assistant('m', '2026-12-10T08:00:00Z', { read: 100_000, write: 1000, output: 100 }).text());
+  const now = Date.parse('2026-12-10T10:00:00Z');
+  const run = (minTokens: number, minUsd: number, input: object = { transcript_path: f }) =>
+    runHook({ hook_event_name: 'UserPromptSubmit', prompt: 'x', session_id: 's', ...input }, { block: false, minTokens, minUsd, now, stateFile: path.join(tempDir(), 'st.json') });
+  // 101,100 tokens re-sent: $0.79 at Opus 5.5 one-hour write minus read rates.
+  assert.ok(run(100_000, 0.78));
+  assert.equal(run(102_000, 0.1), undefined, 'below the token threshold');
+  assert.equal(run(1000, 0.8), undefined, 'below the dollar threshold');
+  const fromClaude = run(0, 0, { seconds_since_last_response: 7200, context_tokens: 90_000, prompt_cache_likely_expired: true, estimated_cache_write_usd: 1.23 }) as any;
+  assert.match(fromClaude.systemMessage, /2 hours.*90k tokens.*\$1\.23/);
+  assert.equal(run(0, 0, { context_tokens: 90_000, estimated_cache_write_usd: 1.23 }), undefined, 'no transcript and no expiry flag: nothing to say');
 });

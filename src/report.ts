@@ -144,6 +144,7 @@ export function render(a: Analysis, o: RenderOptions): string {
     `Spend ${S.bold(usd(s.costUsd))} ${S.dim('API-equivalent')} · ${tokens(totalIn + s.outputTokens)} tokens · cache hit ${(hit < 0.8 ? S.red : S.green)(pct(hit))}`,
   );
   if (agents.length > 1) L.push(S.dim(agents.map((k) => `${AGENT_NAMES[k]} ${usd(s.agents[k]!.costUsd)}`).join(' · ')));
+  if (a.unreadable) L.push(S.dim(`(${plural(a.unreadable, 'log file')} could not be read and ${a.unreadable === 1 ? 'was' : 'were'} skipped)`));
   if (a.skipped) L.push(S.dim(`(${a.skipped} compressed Codex logs skipped: reading them needs Node 22.15 or newer)`));
   const c = o.comparison;
   if (c) {

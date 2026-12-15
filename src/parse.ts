@@ -1,26 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { noBom, walkFiles } from './walk.ts';
 import type { Call, Chain, ToolResult, ToolUse } from './types.ts';
 
 /** Every .jsonl file under dir, recursively (session files and subagents/*.jsonl). */
 export function findLogFiles(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (d: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(p);
-    }
-  };
-  walk(dir);
-  return out.sort();
+  return walkFiles(dir, (name) => name.endsWith('.jsonl'));
 }
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -77,7 +63,12 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
   let pendingCompaction = false;
 
   const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
+  let first = true;
+  for await (let line of rl) {
+    if (first) {
+      line = noBom(line);
+      first = false;
+    }
     if (!line || !RELEVANT.test(line)) continue;
     let o: any;
     try {
@@ -160,7 +151,7 @@ export const contextSize = (c: Call): number => c.input + c.cacheRead + c.cacheW
 /**
  * Turn rough weights into tokens using the measured growth of the context between calls:
  * growth = context(k) - context(k-1) - output(k-1). Parallel results share it by weight,
- * each capped at 1.5x its estimate so other new content (reminders, attachments) isn't blamed on it.
+ * each capped at 2x its estimate (newer Claude tokenizers measure about 1.4x the 4-characters-per-token guess) so other new content (reminders, attachments) isn't blamed on it.
  */
 export function attributeResults(chain: Chain): void {
   for (let k = 1; k < chain.calls.length; k++) {
@@ -171,6 +162,6 @@ export function attributeResults(chain: Chain): void {
     if (growth <= 0) continue;
     const total = c.incoming.reduce((s, r) => s + r.weight, 0);
     if (!total) continue;
-    for (const r of c.incoming) r.tokens = Math.round(Math.min((growth * r.weight) / total, r.weight * 1.5));
+    for (const r of c.incoming) r.tokens = Math.round(Math.min((growth * r.weight) / total, r.weight * 2));
   }
 }
