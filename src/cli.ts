@@ -139,6 +139,8 @@ function positive(v: string, flag: string): number {
   return n;
 }
 
+/** "A", "A or B", "A, B or C". */
+const orList = (xs: string[]): string => (xs.length < 3 ? xs.join(' or ') : `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}`);
 const relative = (since: string): boolean => /^\d+\s*[hdw]$/.test(since.trim());
 const sinceLabelOf = (since: string): string => (relative(since) ? `last ${since.trim()}` : `period since ${since}`);
 
@@ -216,7 +218,7 @@ async function report(values: Record<string, any>): Promise<number> {
       details: values.details,
       sinceLabel: `in the ${sinceLabelOf(opt.since)}`,
       style: useColor ? color : plain,
-      searched: (opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x]).join(' or '),
+      searched: orList((opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x])) + (values.project ? ` (project matching "${values.project}")` : ''),
       comparison,
       previousLabel,
     }),

@@ -541,6 +541,8 @@ test('Gemini: prompt tokens of built-in tools count as input', async () => {
 test('the empty report names the agents searched', () => {
   const r = spawnSync(process.execPath, [CLI, '--agent', 'codex', '--codex-dir', tempDir()], { encoding: 'utf8' });
   assert.match(r.stdout, /^No Codex activity found/);
+  const all = spawnSync(process.execPath, [CLI, '--dir', tempDir(), '--codex-dir', tempDir(), '--gemini-dir', tempDir(), '--project', 'shop'], { encoding: 'utf8' });
+  assert.match(all.stdout, /^No Claude Code, Codex or Gemini CLI \(project matching "shop"\) activity found/);
 });
 
 // ---------- deep scan, round 3
