@@ -239,3 +239,20 @@ test('damaged usage fields count as zero instead of corrupting totals', async ()
   assert.equal(a.summary.outputTokens, 0);
   assert.equal(typeof a.summary.costUsd, 'number');
 });
+
+test('calls on a model with no known price produce no findings, as they add no spend', async () => {
+  const m = { model: 'codex-auto-review' };
+  const t = new Transcript()
+    .assistant('m1', '2026-12-01T10:00:00Z', { write: 50_000, output: 100 }, { ...m, tools: [{ id: 'a', name: 'Bash', input: { command: 'cat big.log' } }] })
+    .toolResult('a', '2026-12-01T10:00:05Z', tokensOf(9000))
+    .assistant('m2', '2026-12-01T12:00:00Z', { write: 59_200, output: 100 }, m)
+    .assistant('m3', '2026-12-01T12:01:00Z', { read: 59_300, write: 100, output: 100 }, m);
+  const ch = await chainOf(t);
+  assert.deepEqual(detectCacheMisses(ch, opt), []);
+  assert.deepEqual(detectLargeOutputs(ch, opt), []);
+  const dir = tempDir();
+  write(dir, 'p/s.jsonl', t);
+  const a = await analyze({ agents: ['claude'], dir, ...opt });
+  assert.equal(a.summary.unpricedCalls, 3);
+  assert.equal(a.groups.length, 0);
+});

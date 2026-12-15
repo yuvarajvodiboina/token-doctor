@@ -41,7 +41,9 @@ export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
     if (missed < MIN_PREFIX) continue;
     const wp = writePricePerToken(c);
     const rp = readPricePerToken(c);
-    const cost = wp !== undefined && rp !== undefined ? missed * (wp - rp) : 0;
+    // A model with no known price is left out, as it is from the spend totals.
+    if (wp === undefined || rp === undefined) continue;
+    const cost = missed * (wp - rp);
     const gap = c.ts - prev.ts;
 
     let kind: Finding['kind'] = 'cache_rebuild';
@@ -75,13 +77,13 @@ export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
 }
 
 /** Tokens of a result times the price of writing it once and reading it on every later turn. */
-function carryCost(chain: Chain, idx: number, tokens: number): { cost: number; turns: number } {
+function carryCost(chain: Chain, idx: number, tokens: number): { cost: number; turns: number } | undefined {
   const c = chain.calls[idx]!;
   let turns = 0;
   for (let j = idx + 1; j < chain.calls.length && !chain.calls[j]!.afterCompaction; j++) turns++;
   const wp = writePricePerToken(c);
   const rp = readPricePerToken(c);
-  if (wp === undefined || rp === undefined) return { cost: 0, turns };
+  if (wp === undefined || rp === undefined) return undefined; // unpriced model: not counted
   return { cost: tokens * (wp + rp * turns), turns };
 }
 
@@ -115,7 +117,9 @@ export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] 
       // Reading a file in full is covered by the repeated-read detector when it is wasteful.
       if (t?.name === 'Read') continue;
       // Only the part above the limit is avoidable: a trimmed result would still cost that much.
-      const { cost, turns } = carryCost(chain, idx, r.tokens - opt.minOutputTokens);
+      const carried = carryCost(chain, idx, r.tokens - opt.minOutputTokens);
+      if (!carried) continue;
+      const { cost, turns } = carried;
       const label = toolLabel(t);
       out.push({
         key: `large|${r.toolUseId}`,
@@ -169,7 +173,9 @@ export function detectRepeatedReads(chain: Chain, opt: DetectOptions): Finding[]
       if (!res || res.tokens < 200) continue;
       const at = chain.calls[res.idx]!;
       if (at.ts < opt.sinceMs) continue;
-      const { cost } = carryCost(chain, res.idx, res.tokens);
+      const carried = carryCost(chain, res.idx, res.tokens);
+      if (!carried) continue;
+      const { cost } = carried;
       const file = t.filePath.split('#')[0]!;
       out.push({
         key: `read|${t.id}`,
