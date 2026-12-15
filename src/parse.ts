@@ -39,6 +39,9 @@ export function estimateWeight(content: unknown): number {
   return w;
 }
 
+/** Usage fields as finite, non-negative numbers, whatever a damaged log holds. */
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
 function toolUseFrom(b: Record<string, any>): ToolUse {
   const t: ToolUse = { id: String(b.id), name: String(b.name) };
   const input = b.input ?? {};
@@ -46,7 +49,7 @@ function toolUseFrom(b: Record<string, any>): ToolUse {
     const fp = input.file_path ?? input.notebook_path;
     if (typeof fp === 'string') t.filePath = fp;
     if (t.name === 'Read') t.ranged = input.offset != null || input.limit != null || input.pages != null;
-    if (t.name === 'Read' && t.ranged) t.filePath += `#${input.offset ?? ''}:${input.limit ?? ''}:${input.pages ?? ''}`;
+    if (t.name === 'Read' && t.ranged && t.filePath) t.filePath += `#${input.offset ?? ''}:${input.limit ?? ''}:${input.pages ?? ''}`;
   }
   if (t.name === 'Bash' && typeof input.command === 'string') t.command = input.command.trim().slice(0, 200);
   return t;
@@ -129,18 +132,18 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
       chain.calls.push(call);
     }
     // Repeated lines carry the same input usage; the last one has the final output count.
-    if ((u.output_tokens ?? 0) >= call.output) {
-      call.input = u.input_tokens ?? 0;
-      call.cacheRead = u.cache_read_input_tokens ?? 0;
-      call.cacheWrite = u.cache_creation_input_tokens ?? 0;
-      call.cacheWrite5m = u.cache_creation?.ephemeral_5m_input_tokens ?? 0;
-      call.cacheWrite1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
-      call.output = u.output_tokens ?? 0;
+    if (num(u.output_tokens) >= call.output) {
+      call.input = num(u.input_tokens);
+      call.cacheRead = num(u.cache_read_input_tokens);
+      call.cacheWrite = num(u.cache_creation_input_tokens);
+      call.cacheWrite5m = num(u.cache_creation?.ephemeral_5m_input_tokens);
+      call.cacheWrite1h = num(u.cache_creation?.ephemeral_1h_input_tokens);
+      call.output = num(u.output_tokens);
     }
     const reason = m.diagnostics?.cache_miss_reason;
     if (reason?.type) {
       call.missReason = String(reason.type);
-      if (typeof reason.cache_missed_input_tokens === 'number') call.missTokens = reason.cache_missed_input_tokens;
+      if (num(reason.cache_missed_input_tokens)) call.missTokens = num(reason.cache_missed_input_tokens);
     }
     for (const b of blocks) {
       if (b?.type === 'tool_use' && b.id && !call.toolUses.some((t) => t.id === b.id)) call.toolUses.push(toolUseFrom(b));

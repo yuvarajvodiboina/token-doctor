@@ -7,6 +7,15 @@ import { analyze } from './analyze.ts';
 import { color, plain, render, toJson } from './report.ts';
 import { parseSince } from './since.ts';
 
+// Same relative path from src/ and dist/.
+const VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+// A closed pipe (token-doctor | head) is not an error.
+process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EPIPE') process.exit(0);
+  throw err;
+});
+
 const HELP = `token-doctor: find out why your AI coding agent burns tokens, and what to change.
 
 Usage: token-doctor [options]
@@ -50,7 +59,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (values.version) {
-    process.stdout.write('0.1.0\n');
+    process.stdout.write(`${VERSION}\n`);
     return 0;
   }
   const dir = values.dir ?? defaultDir();
@@ -94,10 +103,14 @@ async function main(): Promise<number> {
   return 0;
 }
 
+// Set the exit code instead of calling process.exit, which can cut off output still
+// being written to a slow pipe.
 main().then(
-  (code) => process.exit(code),
+  (code) => {
+    process.exitCode = code;
+  },
   (err: unknown) => {
     process.stderr.write(`token-doctor: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   },
 );

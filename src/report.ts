@@ -19,6 +19,14 @@ export function tokens(n: number): string {
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
   return String(n);
 }
+/**
+ * Text from logs (commands, paths, model names) is untrusted: drop control characters so it
+ * cannot carry terminal escape sequences (retitling, clearing the screen, OSC 52 clipboard writes).
+ */
+export const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+/** Last n parts of a path, for / and \\ separators alike. */
+export const tail = (p: string, n: number): string => p.split(/[\\/]/).slice(-n).join('/');
+const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
 const pct = (n: number): string => `${Math.round(n * 100)}%`;
 const day = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
@@ -58,7 +66,7 @@ const REASON: Record<string, { title: string; why: string; fix: string }> = {
 export function describe(g: Group): { title: string; why: string; fix: string } {
   switch (g.kind) {
     case 'cache_rebuild':
-      return REASON[g.group] ?? { ...REASON.unknown!, title: `Cache rebuilt: ${g.group}` };
+      return Object.hasOwn(REASON, g.group) ? REASON[g.group]! : { ...REASON.unknown!, title: `Cache rebuilt: ${clean(g.group)}` };
     case 'idle_expiry': {
       const ttls = new Set(g.findings.map((f) => f.group));
       const life = ttls.size === 1 && ttls.has('5m') ? '5 minutes' : ttls.size === 1 ? '1 hour' : '5 minutes to 1 hour';
@@ -88,7 +96,7 @@ function topContributors(g: Group, n: number): string[] {
   if (g.kind !== 'large_output' && g.kind !== 'repeated_read') return [];
   const by = new Map<string, { cost: number; count: number; tokens: number }>();
   for (const f of g.findings) {
-    const key = g.kind === 'repeated_read' ? f.group.split('/').slice(-2).join('/') : f.group;
+    const key = clean(g.kind === 'repeated_read' ? tail(f.group, 2) : f.group);
     const e = by.get(key) ?? { cost: 0, count: 0, tokens: 0 };
     e.cost += f.costUsd;
     e.count++;
@@ -121,11 +129,11 @@ export function render(a: Analysis, o: RenderOptions): string {
   }
   const totalIn = s.inputTokens + s.cacheReadTokens + s.cacheWriteTokens;
   const hit = totalIn ? s.cacheReadTokens / totalIn : 0;
-  L.push(S.bold('Token Doctor') + S.dim(` · Claude Code · ${s.sessions} sessions · ${day(s.firstTs)} – ${day(s.lastTs)}`));
+  L.push(S.bold('Token Doctor') + S.dim(` · Claude Code · ${plural(s.sessions, 'session')} · ${day(s.firstTs)} – ${day(s.lastTs)}`));
   L.push(
     `Spend ${S.bold(usd(s.costUsd))} ${S.dim('API-equivalent')} · ${tokens(totalIn + s.outputTokens)} tokens · cache hit ${(hit < 0.8 ? S.red : S.green)(pct(hit))}`,
   );
-  if (s.unpricedCalls) L.push(S.dim(`(${s.unpricedCalls} calls on unpriced models not counted: ${s.unpricedModels.join(', ')})`));
+  if (s.unpricedCalls) L.push(S.dim(`(${s.unpricedCalls} calls on unpriced models not counted: ${clean(s.unpricedModels.join(', '))})`));
   L.push('');
 
   const shown = a.groups.filter((g) => g.costUsd > 0.005).slice(0, o.top);
@@ -137,7 +145,7 @@ export function render(a: Analysis, o: RenderOptions): string {
   L.push(S.yellow(S.bold('Top waste')) + S.dim(`  ${usd(wasteTotal)} · ${pct(s.costUsd ? wasteTotal / s.costUsd : 0)} of spend`));
   shown.forEach((g, i) => {
     const d = describe(g);
-    const sess = `${g.count}× in ${g.sessions} session${g.sessions === 1 ? '' : 's'}`;
+    const sess = `${g.count}× in ${plural(g.sessions, 'session')}`;
     L.push('');
     L.push(`${S.bold(String(i + 1))}  ${S.bold(d.title)}  ${S.yellow(usd(g.costUsd))}  ${S.dim(sess + ' · ' + tokens(g.tokens) + ' tokens')}`);
     L.push(`   ${d.why}`);
@@ -145,7 +153,7 @@ export function render(a: Analysis, o: RenderOptions): string {
     L.push(`   ${S.green('Fix:')} ${d.fix}`);
     if (o.details) {
       for (const f of g.findings.slice(0, 5)) {
-        L.push(S.dim(`   - ${new Date(f.ts).toLocaleString()} · ${f.project.split('/').pop()} · ${f.detail} · ${usd(f.costUsd)}`));
+        L.push(S.dim(`   - ${new Date(f.ts).toLocaleString()} · ${clean(tail(f.project, 1))} · ${clean(f.detail)} · ${usd(f.costUsd)}`));
       }
     }
   });

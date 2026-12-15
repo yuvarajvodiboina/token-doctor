@@ -153,7 +153,7 @@ export function detectRepeatedReads(chain: Chain, opt: DetectOptions): Finding[]
       // shell command in between counts as a possible change for them.
       if (t.command) {
         for (const key of [...seen.keys()]) {
-          const name = key.split('#')[0]!.split('/').pop()!;
+          const name = key.split('#')[0]!.split(/[\\/]/).pop()!;
           if ((name && t.command.includes(name)) || GENERATED.test(name)) seen.delete(key);
         }
         continue;
@@ -182,7 +182,7 @@ export function detectRepeatedReads(chain: Chain, opt: DetectOptions): Finding[]
         sessionId: chain.sessionId,
         project: chain.project,
         ts: at.ts,
-        detail: `${file.split('/').slice(-2).join('/')} read ${times}× without an edit in between (${k(res.tokens)} tokens)`,
+        detail: `${file.split(/[\\/]/).slice(-2).join('/')} read ${times}× without an edit in between (${k(res.tokens)} tokens)`,
       });
     }
   }

@@ -4,7 +4,7 @@ import { analyze } from '../src/analyze.ts';
 import { detectCacheMisses, detectLargeOutputs, detectRepeatedReads, toolLabel } from '../src/detectors.ts';
 import { attributeResults, parseFile } from '../src/parse.ts';
 import { callCost, priceFor } from '../src/pricing.ts';
-import { render, plain } from '../src/report.ts';
+import { clean, render, plain, tail } from '../src/report.ts';
 import { parseSince } from '../src/since.ts';
 import { Transcript, tempDir, tokensOf, write } from './helpers.ts';
 
@@ -196,4 +196,45 @@ test('--since accepts relative spans and dates', () => {
   assert.equal(parseSince('24h', now), now - 86_400_000);
   assert.equal(parseSince('2026-12-01'), new Date('2026-12-01T00:00:00').getTime());
   assert.throws(() => parseSince('last week'), /Can't read --since/);
+});
+
+test('escape sequences from logs never reach the terminal', async () => {
+  const dir = tempDir();
+  const ts = (m: number) => new Date(Date.UTC(2026, 11, 1, 10, m)).toISOString();
+  const t = new Transcript('s-esc', '/home/u/proj');
+  const evil = '\u001b]0;pwned\u0007\u001b[2J\u009b31mrm -rf build';
+  t.assistant('m1', ts(0), { write: 10_000, output: 10 }, { tools: [{ id: 'b1', name: 'Bash', input: { command: evil } }] });
+  t.toolResult('b1', ts(1), 'x'.repeat(40_000));
+  t.assistant('m2', ts(2), { read: 10_000, write: 10_000, output: 10 });
+  t.assistant('m3', ts(3), { read: 20_000, write: 100, output: 10 });
+  write(dir, 'proj/s.jsonl', t);
+  const a = await analyze({ dir, sinceMs: 0, minOutputTokens: 2000 });
+  const out = render(a, { top: 5, details: true, sinceLabel: 'ever', style: plain });
+  assert.ok(out.includes('rm -rf build'), 'the command is still shown');
+  assert.doesNotMatch(out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  assert.equal(clean('a\u001b[2Jb\nc'), 'a[2Jbc');
+});
+
+test('Windows paths are shortened like POSIX ones', () => {
+  assert.equal(tail('C:\\Users\\dev\\myproj', 1), 'myproj');
+  assert.equal(tail('C:\\Users\\dev\\src\\app.ts', 2), 'src/app.ts');
+  assert.equal(tail('/home/u/src/app.ts', 2), 'src/app.ts');
+});
+
+test('damaged usage fields count as zero instead of corrupting totals', async () => {
+  const dir = tempDir();
+  const line = (id: string, usage: object) =>
+    JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), cwd: '/p', message: { id, model: 'claude-opus-5-5', usage, content: [] } });
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  fs.mkdirSync(path.join(dir, 'p'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'p', 's.jsonl'),
+    [line('a', { input_tokens: '5', output_tokens: null }), line('b', { input_tokens: 10, output_tokens: -3, cache_read_input_tokens: NaN })].join('\n'),
+  );
+  const a = await analyze({ dir, sinceMs: 0, minOutputTokens: 2000 });
+  assert.equal(a.summary.calls, 2);
+  assert.equal(a.summary.inputTokens, 10);
+  assert.equal(a.summary.outputTokens, 0);
+  assert.equal(typeof a.summary.costUsd, 'number');
 });
