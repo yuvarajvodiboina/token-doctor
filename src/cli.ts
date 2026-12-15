@@ -1,11 +1,19 @@
 #!/usr/bin/env node
-import os from 'node:os';
-import path from 'node:path';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { analyze } from './analyze.ts';
+import { ALL_AGENTS, collect, windowOf, type AnalyzeOptions } from './analyze.ts';
+import { check, parseUsd, parseWasteLimit, renderGithub, renderText, type Limits } from './check.ts';
+import { compare } from './compare.ts';
+import * as fix from './fix.ts';
+import { defaultStateFile, runHook, type HookInput } from './hook.ts';
+import { renderHtml } from './html.ts';
+import { redact } from './redact.ts';
 import { color, plain, render, toJson } from './report.ts';
 import { parseSince } from './since.ts';
+import type { Agent } from './types.ts';
 
 // Same relative path from src/ and dist/.
 const VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -16,101 +24,334 @@ process.stdout.on('error', (err: NodeJS.ErrnoException) => {
   throw err;
 });
 
-const HELP = `token-doctor: find out why your AI coding agent burns tokens, and what to change.
+const HELP = `token-doctor ${VERSION}: find out why your AI coding agent burns tokens, and what to change.
 
-Usage: token-doctor [options]
+Usage:
+  token-doctor [report] [options]   rank the causes of waste, with fixes (default)
+  token-doctor fix [options]        apply fixes to your Claude Code setup, after asking
+  token-doctor check [options]      fail when spend or waste is over a budget (for CI)
+  token-doctor hook [--block]       Claude Code hook: warn before re-sending an expired cache
 
-Options:
-  --since <when>        7d, 24h, 90d or a date like 2026-12-01 (default 30d)
+Reading logs (all commands):
+  --since <when>        7d, 24h, 2w or a date like 2026-12-01 (default 30d; check: 7d)
+  --agent <list>        claude, codex, gemini, comma-separated (default: all found)
   --project <text>      only sessions whose project path contains <text>
-  --top <n>             how many waste items to show (default 5)
-  --details             show the biggest examples for each item
-  --json                print machine-readable JSON
-  --min-output <n>      token size at which a tool result counts as large (default 2000)
+  --min-output <n>      tokens at which a tool result counts as large (default 2000)
   --dir <path>          Claude Code projects folder (default ~/.claude/projects)
-  -h, --help            show this help
-  -v, --version         show the version
+  --codex-dir <path>    Codex home (default $CODEX_HOME or ~/.codex)
+  --gemini-dir <path>   Gemini CLI home (default ~/.gemini)
+
+report:
+  --top <n>             how many causes to show (default 5)
+  --details             show the costliest examples of each cause
+  --compare             compare with the period of the same length before
+  --html                write a shareable HTML report (see --out, --open)
+  --out <file>          where to write it (default token-doctor-report.html)
+  --open                open the HTML report when it is written
+  --redact              hide project, file and command names, for sharing
+  --json                print machine-readable JSON
+
+fix:
+  --yes                 apply every suggested change without asking
+  --dry-run             show the changes without making them
+  --block               make the hook stop a message once instead of only warning
+  --uninstall           remove everything fix added
+
+check:
+  --max-spend <usd>     fail above this spend
+  --max-waste <limit>   fail above this waste: a share like 20% or dollars like 50
+  --format <f>          text (default), github (annotations + job summary) or json
+
+hook (reads Claude Code's hook input on stdin):
+  --block               stop a typed message once when the cache has expired
+  --min-tokens <n>      stay quiet below this context size (default 50000)
+  --min-usd <usd>       stay quiet below this extra cost (default 0.50)
 
 Everything runs locally; nothing is sent anywhere.
 `;
 
-function defaultDir(): string {
-  const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  return path.join(base, 'projects');
+const COMMON = {
+  since: { type: 'string' },
+  agent: { type: 'string' },
+  project: { type: 'string' },
+  'min-output': { type: 'string', default: '2000' },
+  dir: { type: 'string' },
+  'codex-dir': { type: 'string' },
+  'gemini-dir': { type: 'string' },
+  help: { type: 'boolean', short: 'h', default: false },
+} as const;
+
+const COMMANDS = {
+  report: {
+    ...COMMON,
+    top: { type: 'string', default: '5' },
+    details: { type: 'boolean', default: false },
+    compare: { type: 'boolean', default: false },
+    html: { type: 'boolean', default: false },
+    out: { type: 'string' },
+    open: { type: 'boolean', default: false },
+    redact: { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
+    version: { type: 'boolean', short: 'v', default: false },
+  },
+  fix: {
+    ...COMMON,
+    yes: { type: 'boolean', short: 'y', default: false },
+    'dry-run': { type: 'boolean', default: false },
+    block: { type: 'boolean', default: false },
+    uninstall: { type: 'boolean', default: false },
+  },
+  check: {
+    ...COMMON,
+    'max-spend': { type: 'string' },
+    'max-waste': { type: 'string' },
+    format: { type: 'string', default: 'text' },
+  },
+  hook: {
+    block: { type: 'boolean', default: false },
+    'min-tokens': { type: 'string', default: '50000' },
+    'min-usd': { type: 'string', default: '0.5' },
+    help: { type: 'boolean', short: 'h', default: false },
+  },
+} as const;
+
+type Command = keyof typeof COMMANDS;
+
+/** A number of 0 or more; anything else falls back, since a hook must never fail. */
+const nonNegative = (v: string | undefined, fallback: number): number => {
+  const n = Number(v);
+  return v !== undefined && v.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+function parseAgents(v: string | undefined): Agent[] {
+  if (!v) return ALL_AGENTS;
+  const list = v
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+  for (const a of list) if (!(ALL_AGENTS as string[]).includes(a)) throw new Error(`Unknown agent "${a}". Use claude, codex or gemini.`);
+  return list as Agent[];
 }
 
-async function main(): Promise<number> {
-  const { values } = parseArgs({
-    options: {
-      since: { type: 'string', default: '30d' },
-      project: { type: 'string' },
-      top: { type: 'string', default: '5' },
-      details: { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-      'min-output': { type: 'string', default: '2000' },
-      dir: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
-      version: { type: 'boolean', short: 'v', default: false },
-    },
-    strict: true,
-  });
-  if (values.help) {
-    process.stdout.write(HELP);
-    return 0;
-  }
-  if (values.version) {
-    process.stdout.write(`${VERSION}\n`);
-    return 0;
-  }
-  const dir = values.dir ?? defaultDir();
-  if (!fs.existsSync(dir)) {
-    process.stderr.write(`No Claude Code logs found at ${dir}. Use --dir to point at them.\n`);
-    return 1;
-  }
-  const top = Number(values.top);
-  const minOutput = Number(values['min-output']);
-  if (!Number.isInteger(top) || top < 1) throw new Error('--top must be a whole number of 1 or more.');
-  if (!Number.isFinite(minOutput) || minOutput < 1) throw new Error('--min-output must be a positive number.');
+function positive(v: string, flag: string): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} must be a positive number.`);
+  return n;
+}
 
-  const sinceMs = parseSince(values.since!);
-  const tty = process.stderr.isTTY;
-  const analysis = await analyze({
-    dir,
-    sinceMs,
+const relative = (since: string): boolean => /^\d+\s*[hdw]$/.test(since.trim());
+const sinceLabelOf = (since: string): string => (relative(since) ? `last ${since.trim()}` : `period since ${since}`);
+
+/** Options shared by every command that reads logs. */
+function readOptions(values: Record<string, any>, sinceDefault: string): AnalyzeOptions & { since: string } {
+  const since = (values.since as string | undefined) ?? sinceDefault;
+  const tty = process.stderr.isTTY && !values.json && values.format !== 'json';
+  return {
+    since,
+    sinceMs: parseSince(since),
+    minOutputTokens: positive(values['min-output'], '--min-output'),
     project: values.project,
-    minOutputTokens: minOutput,
+    agents: parseAgents(values.agent),
+    dirs: {
+      ...(values.dir ? { claude: values.dir } : {}),
+      ...(values['codex-dir'] ? { codex: values['codex-dir'] } : {}),
+      ...(values['gemini-dir'] ? { gemini: values['gemini-dir'] } : {}),
+    },
     onProgress: tty
       ? (done, total) => {
           if (done === total || done % 10 === 0) process.stderr.write(`\rReading logs… ${done}/${total}`);
           if (done === total) process.stderr.write('\r\x1b[K');
         }
       : undefined,
-  });
+  };
+}
+
+function openFile(file: string): void {
+  const [cmd, args] =
+    process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['explorer', [file]] : ['xdg-open', [file]];
+  spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' })
+    .on('error', () => {})
+    .unref();
+}
+
+async function report(values: Record<string, any>): Promise<number> {
+  if (values.version) {
+    process.stdout.write(`${VERSION}\n`);
+    return 0;
+  }
+  const top = Number(values.top);
+  if (!Number.isInteger(top) || top < 1) throw new Error('--top must be a whole number of 1 or more.');
+  const opt = readOptions(values, '30d');
+  const span = Date.now() - opt.sinceMs;
+  // One pass over the logs covers both periods when comparing.
+  const col = await collect({ ...opt, sinceMs: values.compare ? opt.sinceMs - span : opt.sinceMs });
+  let a = windowOf(col, opt.sinceMs);
+  let prev = values.compare ? windowOf(col, opt.sinceMs - span, opt.sinceMs) : undefined;
+  if (values.redact) {
+    a = redact(a);
+    if (prev) prev = redact(prev);
+  }
+  const comparison = prev ? compare(a, prev) : undefined;
+  const previousLabel = relative(opt.since) ? `the ${opt.since.trim()} before` : 'the period before';
 
   if (values.json) {
-    process.stdout.write(toJson(analysis) + '\n');
+    process.stdout.write(toJson(a, comparison) + '\n');
+    return 0;
+  }
+  if (values.html) {
+    const out = path.resolve(values.out ?? 'token-doctor-report.html');
+    try {
+      fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top }));
+    } catch (e: any) {
+      throw new Error(`Can't write ${out}: ${e?.code === 'ENOENT' ? 'that folder does not exist' : e?.code === 'EACCES' ? 'permission denied' : e?.message}.`);
+    }
+    process.stdout.write(`Report written to ${out}${values.redact ? ' (project, file and command names hidden)' : ''}\n`);
+    if (values.open) openFile(out);
     return 0;
   }
   const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
   process.stdout.write(
-    render(analysis, {
+    render(a, {
       top,
-      details: values.details!,
-      sinceLabel: /^\d+[hdw]$/.test(values.since!) ? `in the last ${values.since}` : `since ${values.since}`,
+      details: values.details,
+      sinceLabel: `in the ${sinceLabelOf(opt.since)}`,
       style: useColor ? color : plain,
+      comparison,
+      previousLabel,
     }),
   );
   return 0;
 }
 
+async function ask(rl: readline.Interface | undefined, q: string): Promise<boolean> {
+  if (!rl) return true;
+  const a = (await rl.question(`${q} [y/N] `)).trim().toLowerCase();
+  return a === 'y' || a === 'yes';
+}
+
+async function runFix(values: Record<string, any>): Promise<number> {
+  const home = fix.claudeHome();
+  const before = fix.readFiles(home);
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !values.yes && !values['dry-run'];
+  if (!interactive && !values.yes && !values['dry-run']) {
+    throw new Error('fix changes your Claude Code settings: run it in a terminal to choose changes, or pass --yes (or --dry-run to preview).');
+  }
+  const rl = interactive ? readline.createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  try {
+    if (values.uninstall) {
+      const after = fix.uninstall(before);
+      if (JSON.stringify(after) === JSON.stringify(before)) {
+        process.stdout.write('Nothing to remove: token-doctor has not changed your Claude Code setup.\n');
+        return 0;
+      }
+      process.stdout.write(`This removes the token-doctor hook, the output limits it set (if still unchanged) and its CLAUDE.md block, in ${home}.\n`);
+      if (values['dry-run'] || !(await ask(rl, 'Remove them?'))) return 0;
+      const backups = fix.writeFiles(home, before, after);
+      process.stdout.write(`Removed.${backups.length ? ` Backups: ${backups.join(', ')}` : ''}\n`);
+      return 0;
+    }
+
+    const opt = readOptions(values, '30d');
+    process.stdout.write(`Looking at your Claude Code use in the ${sinceLabelOf(opt.since)}…\n`);
+    const a = windowOf(await collect({ ...opt, agents: ['claude'] }), opt.sinceMs);
+    const cmd = fix.hookCommand(VERSION);
+    // Once installed in blocking mode, a later fix keeps it blocking.
+    const block = values.block || fix.hookBlocks(before.settings);
+    const changes = fix.plan(a, before, cmd, block);
+    if (!changes.length) {
+      process.stdout.write('Nothing to fix: your setup already has everything token-doctor would add.\n');
+      return 0;
+    }
+    const chosen: fix.Change[] = [];
+    for (const [i, c] of changes.entries()) {
+      const where = path.join(home, c.file === 'settings' ? 'settings.json' : 'CLAUDE.md');
+      process.stdout.write(`\n${i + 1}. ${c.title}\n   ${c.why}\n   Adds to ${where}:\n${c.preview.replace(/^/gm, '     ')}\n`);
+      if (c.id === 'hook' && cmd.startsWith('npx')) process.stdout.write('   Tip: npm install -g token-doctor makes the hook start faster.\n');
+      if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
+    }
+    if (values['dry-run']) {
+      process.stdout.write('\nDry run: nothing was changed.\n');
+      return 0;
+    }
+    if (!chosen.length) {
+      process.stdout.write('\nNothing changed.\n');
+      return 0;
+    }
+    const after = fix.apply(chosen, before, cmd, block, a);
+    const backups = fix.writeFiles(home, before, after);
+    process.stdout.write(`\nApplied ${chosen.length} change${chosen.length === 1 ? '' : 's'}.${backups.length ? ` Backups: ${backups.join(', ')}` : ''}\n`);
+    process.stdout.write('New Claude Code sessions pick them up. Undo with: token-doctor fix --uninstall\n');
+    return 0;
+  } finally {
+    rl?.close();
+  }
+}
+
+async function runCheck(values: Record<string, any>): Promise<number> {
+  const limits: Limits = {};
+  if (values['max-spend'] !== undefined) limits.maxSpendUsd = parseUsd(values['max-spend'], '--max-spend');
+  if (values['max-waste'] !== undefined) Object.assign(limits, parseWasteLimit(values['max-waste']));
+  if (!Object.keys(limits).length) throw new Error('check needs at least one limit: --max-spend or --max-waste.');
+  if (!['text', 'github', 'json'].includes(values.format)) throw new Error('--format must be text, github or json.');
+  const opt = readOptions(values, '7d');
+  const a = windowOf(await collect(opt), opt.sinceMs);
+  const results = check(a, limits);
+  const label = `in the ${sinceLabelOf(opt.since)}`;
+  if (values.format === 'json') process.stdout.write(JSON.stringify({ ok: results.every((r) => r.ok), results }, null, 2) + '\n');
+  else if (values.format === 'github') {
+    const g = renderGithub(results, label);
+    process.stdout.write(g.annotations);
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, g.summary);
+  } else process.stdout.write(renderText(results, label));
+  return results.every((r) => r.ok) ? 0 : 1;
+}
+
+/** The hook must never get in the way: any problem means staying silent. */
+async function runHookCommand(values: Record<string, any>): Promise<number> {
+  try {
+    const chunks: Buffer[] = [];
+    for await (const c of process.stdin) chunks.push(c as Buffer);
+    const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as HookInput;
+    const out = runHook(input, {
+      block: values.block,
+      minTokens: nonNegative(values['min-tokens'], 50_000),
+      minUsd: nonNegative(values['min-usd'], 0.5),
+      now: Date.now(),
+      stateFile: defaultStateFile(),
+    });
+    if (out) process.stdout.write(JSON.stringify(out) + '\n');
+  } catch {
+    // stay silent
+  }
+  return 0;
+}
+
+async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
+  const first = argv[0];
+  const named = first !== undefined && Object.hasOwn(COMMANDS, first);
+  if (first && !first.startsWith('-') && !named) throw new Error(`Unknown command "${first}". Run token-doctor --help.`);
+  const cmd: Command = named ? (first as Command) : 'report';
+  const { values } = parseArgs({ args: named ? argv.slice(1) : argv, options: COMMANDS[cmd] as any, strict: true, allowPositionals: false });
+  const v = values as Record<string, any>;
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (cmd === 'hook') return runHookCommand(v);
+  if (cmd === 'fix') return runFix(v);
+  if (cmd === 'check') return runCheck(v);
+  return report(v);
+}
+
 // Set the exit code instead of calling process.exit, which can cut off output still
-// being written to a slow pipe.
+// being written to a slow pipe. Errors exit 2, so check's "over budget" (1) stays distinct.
 main().then(
   (code) => {
     process.exitCode = code;
   },
   (err: unknown) => {
     process.stderr.write(`token-doctor: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exitCode = 1;
+    process.exitCode = 2;
   },
 );

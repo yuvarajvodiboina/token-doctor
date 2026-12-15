@@ -2,28 +2,30 @@
 
 Find out **why** your AI coding agent burns tokens, and what to change.
 
-Usage trackers tell you how much you spent. `token-doctor` reads the same local logs and points at the causes: the turn where the prompt cache broke, the test log carried through 40 turns, the pause that made the next turn re-send everything. It ranks each cause by cost and gives the fix.
+Usage trackers tell you how much you spent. `token-doctor` reads the same local logs of **Claude Code, Codex and Gemini CLI** and points at the causes: the turn where the prompt cache broke, the test log carried through 40 turns, the pause that made the next turn re-send everything. It ranks each cause by cost and gives the fix, and it can warn you before the expensive turn happens.
 
 ```
-$ npx token-doctor --since 7d
-Token Doctor · Claude Code · 12 sessions · Dec 8 – Dec 14
+$ npx token-doctor --since 7d --compare
+Token Doctor · Claude Code + Codex · 12 sessions · Dec 8 – Dec 14
 Spend $96.40 API-equivalent · 240.1M tokens · cache hit 96%
+Claude Code $81.20 · Codex $15.20
+vs the 7d before: spend $88.10 → $96.40 (+9%) · waste 31% → 23% of spend · ≈ $7.71 saved by better habits
 
 Top waste  $21.70 · 23% of spend
 
-1  Cache expired while idle  $12.80  18× in 7 sessions · 1.6M tokens
-   The cache lives 1 hour after its last use. The first turn after a longer pause
-   re-sends the whole conversation at write price.
+1  Cache expired while idle  $12.80 (was $17.90, -28%)  18× in 7 sessions · 1.6M tokens
+   The cache expires after 5 minutes to 1 hour without use, depending on the agent. The first turn
+   after a longer pause re-sends the whole conversation at full price.
    Fix: After a long break, start a new session for the next task instead of continuing a long one.
 
-2  Large tool output carried forward  $6.10  64× in 9 sessions · 310.2k tokens
+2  Large tool output carried forward  $6.10 (was $7.40, -18%)  64× in 9 sessions · 310.2k tokens
    Big command or tool results stay in the context and are paid for again on every later turn.
    · npm test ×21 · 142.0k tokens · $2.90
    · cat ×17 · 88.4k tokens · $1.70
    · git diff ×9 · 41.3k tokens · $0.80
    Fix: Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it.
 
-3  Cache rebuilt: tool list changed  $2.80  4× in 3 sessions · 359.0k tokens
+3  Cache rebuilt: tool list changed  $2.80 (was $1.90, +47%)  4× in 3 sessions · 359.0k tokens
    Tools sit at the very start of the request; adding or removing one rewrites the whole conversation.
    Fix: Connect or disconnect MCP servers and plugins before starting a task, not in the middle of one.
 ```
@@ -32,34 +34,107 @@ Top waste  $21.70 · 23% of spend
 
 Everything runs locally. Nothing is sent anywhere.
 
-## Usage
+## Quick start
 
 ```
-token-doctor [--since 7d|24h|2026-12-01] [--project <text>] [--top 5] [--details] [--json]
-             [--min-output 2000] [--dir ~/.claude/projects]
+npx token-doctor                      # what went wrong in the last 30 days
+npx token-doctor --since 7d --compare # this week against last week
+npx token-doctor --html --open        # a page with charts, to read or share
+npx token-doctor fix                  # apply the fixes to your Claude Code setup
 ```
 
-- `--details` lists the biggest examples for each item, with time and project.
-- `--json` prints every finding for scripts and dashboards.
-- `CLAUDE_CONFIG_DIR` is respected when `--dir` is not given.
+Requires Node 22.18 or later. `npm install -g token-doctor` makes it, and the hook below, start faster.
 
-Requires Node 22.18 or later.
+## Commands
+
+### `token-doctor` (report)
+
+Ranks the causes of waste by cost, with a fix for each.
+
+| Option | |
+|---|---|
+| `--since 7d` | `24h`, `2w`, `90d` or a date like `2026-12-01` (default `30d`) |
+| `--agent claude,codex` | which agents to read: `claude`, `codex`, `gemini` (default: all found) |
+| `--project <text>` | only sessions whose project path contains the text |
+| `--compare` | compare with the period of the same length before: spend, waste share, each cause, and what better habits saved |
+| `--details` | the costliest examples of each cause, with time and project |
+| `--html [--out file] [--open]` | a self-contained HTML report: daily spend with waste, waste by cause, fixes, worst sessions; light and dark |
+| `--redact` | hide project, file and command names, for screenshots and sharing |
+| `--json` | everything, machine-readable |
+| `--top 5`, `--min-output 2000` | how many causes to show; tokens at which a tool result counts as large |
+| `--dir`, `--codex-dir`, `--gemini-dir` | log locations, if not the defaults (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` are respected) |
+
+### `token-doctor fix`
+
+Looks at your last 30 days of Claude Code use and offers changes to your user-level setup, one by one, showing exactly what it will write:
+
+1. **The live warning hook** (below), in `~/.claude/settings.json`.
+2. **Output limits**, if large output cost you money: `BASH_MAX_OUTPUT_LENGTH=15000` and `MAX_MCP_OUTPUT_TOKENS=10000` in the settings' `env`.
+3. **Token-hygiene instructions** in `~/.claude/CLAUDE.md`, picked from what it found, between markers so the rest of the file is untouched.
+
+Every changed file is backed up first (`settings.json.token-doctor-backup-…`) and written atomically, through symlinks and with its permissions kept. A settings file that isn't valid JSON, or whose `hooks` or `env` it would have to overwrite, is never touched. Running `fix` after an upgrade offers to update the installed hook. `--dry-run` previews, `--yes` applies without asking, `--block` installs the hook in blocking mode, and `fix --uninstall` removes everything it added (output limits only if you haven't changed them since).
+
+### `token-doctor hook`
+
+A [Claude Code hook](https://code.claude.com/docs/en/hooks) that speaks up **before** the most common waste: continuing a session whose prompt cache has expired, which re-sends the whole conversation at full price.
+
+```
+Token Doctor: this session's prompt cache expired 3 hours ago, so your next message
+re-sends 323k tokens (about $2.52 more than with a warm cache). For a new task, a new
+session is cheaper.
+```
+
+- On `SessionStart` (resume or fork) it warns, using Claude Code's own cache estimate when given.
+- On `UserPromptSubmit` it warns if it hasn't already. With `--block` it stays quiet on resume and instead stops the first typed message once: send it again to go ahead.
+- It reports each idle gap once, ignores automated prompts, stays quiet under 50k tokens or $0.50 (`--min-tokens`, `--min-usd`), reads only the end of the transcript, and never fails a prompt: any error means silence.
+
+`token-doctor fix` installs it. To do it by hand, add this to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "resume|fork", "hooks": [{ "type": "command", "command": "token-doctor hook", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "token-doctor hook", "timeout": 10 }] }]
+  }
+}
+```
+
+### `token-doctor check`
+
+Fails when spend or waste goes over a budget: for a weekly team check, a pre-push hook, or a CI job that runs an agent (such as Claude Code in GitHub Actions).
+
+```
+token-doctor check --since 7d --max-spend 300 --max-waste 20%
+PASS  Spend in the last 7d: $214.50 (limit $300.00)
+FAIL  Waste share in the last 7d: 23.4% (limit 20.0%)
+```
+
+`--max-waste` takes a share (`20%`) or dollars (`50`). `--format github` prints workflow annotations and adds a table to the job summary; `--format json` is for scripts. Exit codes: 0 within budget, 1 over budget, 2 bad input.
+
+## Supported agents
+
+| Agent | Logs read | Notes |
+|---|---|---|
+| Claude Code | `~/.claude/projects/**/*.jsonl`, subagents included | Cache-miss reasons come from Claude Code's own diagnostics when recorded |
+| Codex CLI and desktop | `~/.codex/sessions` and `archived_sessions`, plain or `.zst` | Usage per response from `token_usage_record` (older logs: `token_count`); forked threads counted once |
+| Gemini CLI | `~/.gemini/tmp/*/chats/**/*.jsonl` (and legacy `.json`) | Experimental. Gemini stores only a hash of the project folder; it is matched against folders seen in other logs and the current folder |
 
 ## What it detects
 
 | Detector | Signal in the logs | Cost counted |
 |---|---|---|
-| Cache rebuilt | Cache reads collapse and most of the prefix is written again. The cause comes from Claude Code's own cache diagnostics when recorded (`system_changed`, `tools_changed`, `messages_changed`, `model_changed`); otherwise a model or version switch is inferred. | Rewritten tokens × (write price − read price) |
-| Cache expired while idle | Same rewrite, after a pause longer than the entry's lifetime (5 minutes or 1 hour, read from the TTL the previous turn wrote) | Same |
-| Large tool output | A tool result of 2,000+ tokens, measured from the context growth between turns | One cache write plus a cache read on every later turn until compaction |
-| Same file read again | A `Read` of a file already read, with no edit and no shell command naming it in between. Images and PDFs reset on any shell command, since scripts often regenerate them. | Same carry cost |
+| Cache rebuilt | Cache reads collapse and most of the prompt is paid at full price again. The cause comes from Claude Code's cache diagnostics when recorded (`system_changed`, `tools_changed`, `messages_changed`, `model_changed`); otherwise a model or version switch is inferred. | Tokens re-sent × (uncached price − cache read price) |
+| Cache expired while idle | The same, after a pause longer than the cache lifetime: 5 minutes or 1 hour on Anthropic (from the TTL the previous turn wrote), about 30 minutes on OpenAI, 5 minutes on Google | Same |
+| Large tool output | A tool result of 2,000+ tokens, measured from the context growth between turns | The part above 2,000 tokens: one write plus a cache read on every later turn until compaction |
+| Same file read again | A read of a file already read, with no edit and no shell command naming it in between. Images and PDFs reset on any shell command, since scripts often regenerate them. | Carry cost of the extra copy |
 
 ## How the numbers are worked out
 
-- Claude Code writes one log line per content block and repeats the usage on each, and resumed sessions copy earlier history into a new file. Calls are therefore counted once by message id, across all files.
-- Prices are Anthropic API list prices, with 1.25× (5-minute) and 2× (1-hour) cache-write multipliers. On a subscription the dollars aren't billed. They show relative weight: what drains your usage limits fastest.
-- Checked against Claude Code's own per-session cost records, session totals come out 1–8% lower. That's most likely because background requests, such as compaction summaries, never appear in the transcript.
-- Tool result sizes come from the measured growth of the context between two turns. Parallel results split that growth by their text length.
+- Claude Code writes one log line per content block and repeats the usage on each, and resumed sessions copy earlier history into a new file. Calls are counted once by message id (response id for Codex), across all files.
+- Prices are first-party API list prices from Anthropic, OpenAI and Google (standard tier, read December 2026), including OpenAI's long-context rate above 272K tokens, Gemini's above 200K, and dated price changes. Anthropic cache writes cost 1.25× (5 minutes) or 2× (1 hour) the input price. Models without a known price are listed as unpriced, not guessed.
+- On a subscription the dollars aren't billed. They show relative weight: what drains your usage limits fastest.
+- Checked against Claude Code's own per-session cost records, session totals come out 1–8% lower, most likely because background requests such as compaction summaries never appear in the transcript.
+- `--compare` judges habits by **waste as a share of spend**, so a quieter week isn't mistaken for a better one. "Saved" is what this period would have cost at the previous period's waste share, minus what it did cost.
 
 ## Development
 
@@ -73,11 +148,10 @@ node src/cli.ts --since 7d
 
 ## Roadmap
 
-- Codex, Gemini CLI and OpenCode log parsers
+- OpenCode and Cursor log readers
 - Loop detection and tool-schema / memory-file bloat
 - Local proxy mode that diffs consecutive requests to pinpoint a cache break exactly
-- Budget warnings through Claude Code hooks
-- HTML report and session replay
+- Session replay in the HTML report
 
 ## License
 

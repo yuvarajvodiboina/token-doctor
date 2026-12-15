@@ -1,2 +1,4 @@
 node_modules/
 dist/
+.claude/
+token-doctor-report.html

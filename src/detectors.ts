@@ -1,4 +1,5 @@
-import { readPricePerToken, writePricePerToken } from './pricing.ts';
+import { contextSize } from './parse.ts';
+import { cacheLifetime, readPricePerToken, writePricePerToken } from './pricing.ts';
 import type { Call, Chain, Finding, ToolUse } from './types.ts';
 
 export interface DetectOptions {
@@ -11,21 +12,15 @@ export interface DetectOptions {
 /** Below this, a lost prefix is too small to matter. */
 const MIN_PREFIX = 2000;
 const SPECIFIC_REASONS = new Set(['system_changed', 'tools_changed', 'messages_changed', 'model_changed']);
-const FIVE_MIN = 5 * 60_000;
 const GENERATED = /\.(png|jpe?g|gif|webp|pdf|svg)$/i;
-const ONE_HOUR = 60 * 60_000;
 
 const short = (s: string, n = 60): string => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
-/** The TTL the previous call's cache entry most likely has. */
-function ttlOf(c: Call): number {
-  return c.cacheWrite1h > c.cacheWrite5m ? ONE_HOUR : FIVE_MIN;
-}
-
 /**
- * Cache rebuilds and idle expiry. A healthy turn reads everything cached so far and writes
- * only the new tail; a broken one writes most of the prefix again at the write price.
+ * Cache rebuilds and idle expiry. A healthy turn reads everything sent so far from cache and
+ * pays full price only for the new tail; a broken one pays full price for most of the prefix
+ * again (written to cache at the write price on Anthropic, plain input on OpenAI and Google).
  */
 export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
   const out: Finding[] = [];
@@ -33,26 +28,28 @@ export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
     const c = chain.calls[i]!;
     const prev = chain.calls[i - 1]!;
     if (c.ts < opt.sinceMs || c.afterCompaction) continue;
-    const prevCached = prev.cacheRead + prev.cacheWrite;
-    if (prevCached < MIN_PREFIX) continue;
+    // Everything the previous request sent is what this one could have read from cache.
+    const prevPrompt = contextSize(prev);
+    if (prevPrompt < MIN_PREFIX) continue;
+    const uncached = c.input + c.cacheWrite;
 
     const specific = c.missReason && SPECIFIC_REASONS.has(c.missReason);
-    const rewrote = c.cacheRead < 0.5 * prevCached && c.cacheWrite >= 0.5 * prevCached;
+    const rewrote = c.cacheRead < 0.5 * prevPrompt && uncached >= 0.5 * prevPrompt;
     if (!specific && !rewrote) continue;
 
-    const missed = c.missTokens ?? Math.min(prevCached, c.cacheWrite);
+    const missed = c.missTokens ?? Math.min(prevPrompt, uncached);
     if (missed < MIN_PREFIX) continue;
     const wp = writePricePerToken(c);
-    const rp = readPricePerToken(c.model);
+    const rp = readPricePerToken(c);
     const cost = wp !== undefined && rp !== undefined ? missed * (wp - rp) : 0;
     const gap = c.ts - prev.ts;
 
     let kind: Finding['kind'] = 'cache_rebuild';
     let group: string;
     if (specific) group = c.missReason!;
-    else if (gap >= ttlOf(prev)) {
+    else if (gap >= cacheLifetime(prev).ms) {
       kind = 'idle_expiry';
-      group = ttlOf(prev) === ONE_HOUR ? '1h' : '5m';
+      group = cacheLifetime(prev).label;
     } else if (prev.model !== c.model) group = 'model_changed';
     else if (prev.version && c.version && prev.version !== c.version) group = 'version_changed';
     else group = 'unknown';
@@ -83,7 +80,7 @@ function carryCost(chain: Chain, idx: number, tokens: number): { cost: number; t
   let turns = 0;
   for (let j = idx + 1; j < chain.calls.length && !chain.calls[j]!.afterCompaction; j++) turns++;
   const wp = writePricePerToken(c);
-  const rp = readPricePerToken(c.model);
+  const rp = readPricePerToken(c);
   if (wp === undefined || rp === undefined) return { cost: 0, turns };
   return { cost: tokens * (wp + rp * turns), turns };
 }
@@ -97,7 +94,7 @@ function toolIndex(chain: Chain): Map<string, ToolUse> {
 /** "npm test", "git diff", "Read", "mcp__github__get_file"… */
 export function toolLabel(t: ToolUse | undefined): string {
   if (!t) return 'unknown tool';
-  if (t.name === 'Bash' && t.command) {
+  if (t.command) {
     // Skip leading "cd <dir> &&" (quoted paths included) and sudo, to get the real command.
     const cmd = t.command.replace(/^(\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*|\s*sudo\s+)+/, '');
     const words = cmd.split(/\s+/).filter(Boolean);
@@ -117,7 +114,8 @@ export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] 
       const t = tools.get(r.toolUseId);
       // Reading a file in full is covered by the repeated-read detector when it is wasteful.
       if (t?.name === 'Read') continue;
-      const { cost, turns } = carryCost(chain, idx, r.tokens);
+      // Only the part above the limit is avoidable: a trimmed result would still cost that much.
+      const { cost, turns } = carryCost(chain, idx, r.tokens - opt.minOutputTokens);
       const label = toolLabel(t);
       out.push({
         key: `large|${r.toolUseId}`,

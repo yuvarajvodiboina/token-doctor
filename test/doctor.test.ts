@@ -100,7 +100,7 @@ test('model switches are named when the log has no reason', async () => {
   assert.equal(f!.group, 'model_changed');
 });
 
-test('large output costs one write plus a read on every later turn until compaction', async () => {
+test('large output costs the part above the limit: one write plus a read on every later turn until compaction', async () => {
   const t = new Transcript()
     .assistant('m1', '2026-12-01T10:00:00Z', { write: 10_000, output: 0 }, { tools: [{ id: 'a', name: 'Bash', input: { command: 'cd "/My Dir" && npm test -- --all' } }] })
     .toolResult('a', '2026-12-01T10:00:05Z', tokensOf(5000))
@@ -113,7 +113,8 @@ test('large output costs one write plus a read on every later turn until compact
   assert.equal(rest.length, 0);
   assert.equal(f!.group, 'npm test');
   assert.equal(f!.tokens, 5000);
-  near(f!.costUsd, 5000 * (8 + 0.2 * 2) / 1e6);
+  // 5000 tokens, of which 3000 are above the 2000-token limit.
+  near(f!.costUsd, 3000 * (8 + 0.2 * 2) / 1e6);
   assert.match(f!.detail, /carried 2 more turns/);
 });
 
@@ -161,7 +162,7 @@ test('resumed sessions that copy history are counted once', async () => {
   resumed.assistant('m3', '2026-12-01T11:00:00Z', { read: 50_300, write: 100, output: 100 });
   write(dir, 'p/s1.jsonl', original);
   write(dir, 'p/s2.jsonl', resumed);
-  const a = await analyze({ dir, ...opt });
+  const a = await analyze({ agents: ["claude"], dir, ...opt });
   assert.equal(a.summary.calls, 3);
   assert.equal(a.groups.length, 1);
   assert.equal(a.groups[0]!.count, 1);
@@ -173,12 +174,12 @@ test('--project and --since filter what is reported', async () => {
   const dir = tempDir();
   write(dir, 'a/s1.jsonl', new Transcript('s1', '/work/alpha').assistant('m1', '2026-12-01T10:00:00Z', { write: 1000, output: 10 }));
   write(dir, 'b/s2.jsonl', new Transcript('s2', '/work/beta').assistant('m2', '2026-12-05T10:00:00Z', { write: 1000, output: 10 }));
-  assert.equal((await analyze({ dir, ...opt, project: 'beta' })).summary.calls, 1);
-  assert.equal((await analyze({ dir, ...opt, sinceMs: Date.parse('2026-12-03T00:00:00Z') })).summary.calls, 1);
+  assert.equal((await analyze({ agents: ["claude"], dir, ...opt, project: 'beta' })).summary.calls, 1);
+  assert.equal((await analyze({ agents: ["claude"], dir, ...opt, sinceMs: Date.parse('2026-12-03T00:00:00Z') })).summary.calls, 1);
 });
 
 test('empty history renders a helpful message', async () => {
-  const a = await analyze({ dir: tempDir(), ...opt });
+  const a = await analyze({ agents: ["claude"], dir: tempDir(), ...opt });
   assert.match(render(a, { top: 5, details: false, sinceLabel: 'in the last 7d', style: plain }), /No Claude Code activity found in the last 7d/);
 });
 
@@ -208,7 +209,7 @@ test('escape sequences from logs never reach the terminal', async () => {
   t.assistant('m2', ts(2), { read: 10_000, write: 10_000, output: 10 });
   t.assistant('m3', ts(3), { read: 20_000, write: 100, output: 10 });
   write(dir, 'proj/s.jsonl', t);
-  const a = await analyze({ dir, sinceMs: 0, minOutputTokens: 2000 });
+  const a = await analyze({ agents: ["claude"], dir, sinceMs: 0, minOutputTokens: 2000 });
   const out = render(a, { top: 5, details: true, sinceLabel: 'ever', style: plain });
   assert.ok(out.includes('rm -rf build'), 'the command is still shown');
   assert.doesNotMatch(out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
@@ -232,7 +233,7 @@ test('damaged usage fields count as zero instead of corrupting totals', async ()
     path.join(dir, 'p', 's.jsonl'),
     [line('a', { input_tokens: '5', output_tokens: null }), line('b', { input_tokens: 10, output_tokens: -3, cache_read_input_tokens: NaN })].join('\n'),
   );
-  const a = await analyze({ dir, sinceMs: 0, minOutputTokens: 2000 });
+  const a = await analyze({ agents: ["claude"], dir, sinceMs: 0, minOutputTokens: 2000 });
   assert.equal(a.summary.calls, 2);
   assert.equal(a.summary.inputTokens, 10);
   assert.equal(a.summary.outputTokens, 0);

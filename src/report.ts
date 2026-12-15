@@ -1,4 +1,6 @@
 import type { Analysis, Group } from './analyze.ts';
+import { change, type Comparison } from './compare.ts';
+import { AGENT_NAMES, type Agent } from './types.ts';
 
 export interface Style {
   bold: (s: string) => string;
@@ -59,7 +61,7 @@ const REASON: Record<string, { title: string; why: string; fix: string }> = {
   unknown: {
     title: 'Cache rebuilt: cause not recorded',
     why: 'The cached prefix stopped matching, but the log does not say which part changed.',
-    fix: 'Newer Claude Code versions log the reason. Proxy mode (planned) will pinpoint the exact change.',
+    fix: 'Keep the start of a session stable: same model, same tools, same instructions. Claude Code logs the exact reason in newer versions; Codex and Gemini CLI do not.',
   },
 };
 
@@ -68,18 +70,19 @@ export function describe(g: Group): { title: string; why: string; fix: string } 
     case 'cache_rebuild':
       return Object.hasOwn(REASON, g.group) ? REASON[g.group]! : { ...REASON.unknown!, title: `Cache rebuilt: ${clean(g.group)}` };
     case 'idle_expiry': {
-      const ttls = new Set(g.findings.map((f) => f.group));
-      const life = ttls.size === 1 && ttls.has('5m') ? '5 minutes' : ttls.size === 1 ? '1 hour' : '5 minutes to 1 hour';
+      const LIFE: Record<string, string> = { '5m': '5 minutes', '30m': 'about 30 minutes', '1h': '1 hour' };
+      const ttls = [...new Set(g.findings.map((f) => f.group))].filter((t) => LIFE[t]);
+      const life = ttls.length === 1 ? `The cache lives ${LIFE[ttls[0]!]} after its last use.` : 'The cache expires after 5 minutes to 1 hour without use, depending on the agent.';
       return {
         title: 'Cache expired while idle',
-        why: `The cache lives ${life} after its last use. The first turn after a longer pause re-sends the whole conversation at write price.`,
+        why: `${life} The first turn after a longer pause re-sends the whole conversation at full price.`,
         fix: 'After a long break, start a new session for the next task instead of continuing a long one.',
       };
     }
     case 'large_output':
       return {
         title: 'Large tool output carried forward',
-        why: 'Big command or tool results stay in the context and are paid for again on every later turn.',
+        why: 'Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.',
         fix: 'Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.',
       };
     case 'repeated_read':
@@ -118,6 +121,10 @@ export interface RenderOptions {
   details: boolean;
   sinceLabel: string;
   style: Style;
+  /** The same report for the period before, to show what changed. */
+  comparison?: Comparison;
+  /** Label of the previous period, e.g. "the 7 days before". */
+  previousLabel?: string;
 }
 
 export function render(a: Analysis, o: RenderOptions): string {
@@ -129,10 +136,20 @@ export function render(a: Analysis, o: RenderOptions): string {
   }
   const totalIn = s.inputTokens + s.cacheReadTokens + s.cacheWriteTokens;
   const hit = totalIn ? s.cacheReadTokens / totalIn : 0;
-  L.push(S.bold('Token Doctor') + S.dim(` · Claude Code · ${plural(s.sessions, 'session')} · ${day(s.firstTs)} – ${day(s.lastTs)}`));
+  const agents = Object.keys(s.agents) as Agent[];
+  L.push(S.bold('Token Doctor') + S.dim(` · ${agents.map((k) => AGENT_NAMES[k]).join(' + ') || 'no agent'} · ${plural(s.sessions, 'session')} · ${day(s.firstTs)} – ${day(s.lastTs)}`));
   L.push(
     `Spend ${S.bold(usd(s.costUsd))} ${S.dim('API-equivalent')} · ${tokens(totalIn + s.outputTokens)} tokens · cache hit ${(hit < 0.8 ? S.red : S.green)(pct(hit))}`,
   );
+  if (agents.length > 1) L.push(S.dim(agents.map((k) => `${AGENT_NAMES[k]} ${usd(s.agents[k]!.costUsd)}`).join(' · ')));
+  if (a.skipped) L.push(S.dim(`(${a.skipped} compressed Codex logs skipped: reading them needs Node 22.15 or newer)`));
+  const c = o.comparison;
+  if (c) {
+    const saved = c.savedUsd >= 0.005 ? S.green(`≈ ${usd(c.savedUsd)} saved by better habits`) : c.savedUsd <= -0.005 ? S.red(`≈ ${usd(-c.savedUsd)} lost to worse habits`) : 'no change in habits';
+    L.push(
+      `vs ${o.previousLabel ?? 'the period before'}: spend ${usd(c.previousSpendUsd)} → ${usd(c.spendUsd)} (${change(c.spendUsd, c.previousSpendUsd)}) · waste ${pct(c.previousWasteShare)} → ${pct(c.wasteShare)} of spend · ${saved}`,
+    );
+  }
   if (s.unpricedCalls) L.push(S.dim(`(${s.unpricedCalls} calls on unpriced models not counted: ${clean(s.unpricedModels.join(', '))})`));
   L.push('');
 
@@ -147,7 +164,9 @@ export function render(a: Analysis, o: RenderOptions): string {
     const d = describe(g);
     const sess = `${g.count}× in ${plural(g.sessions, 'session')}`;
     L.push('');
-    L.push(`${S.bold(String(i + 1))}  ${S.bold(d.title)}  ${S.yellow(usd(g.costUsd))}  ${S.dim(sess + ' · ' + tokens(g.tokens) + ' tokens')}`);
+    const before = c?.causes.find((x) => x.key === `${g.kind}|${g.group}`);
+    const was = c ? S.dim(` (was ${usd(before?.previousUsd ?? 0)}, ${change(g.costUsd, before?.previousUsd ?? 0)})`) : '';
+    L.push(`${S.bold(String(i + 1))}  ${S.bold(d.title)}  ${S.yellow(usd(g.costUsd))}${was}  ${S.dim(sess + ' · ' + tokens(g.tokens) + ' tokens')}`);
     L.push(`   ${d.why}`);
     for (const c of topContributors(g, 3)) L.push(S.dim(`   · ${c}`));
     L.push(`   ${S.green('Fix:')} ${d.fix}`);
@@ -163,10 +182,20 @@ export function render(a: Analysis, o: RenderOptions): string {
   return L.join('\n') + '\n';
 }
 
-export function toJson(a: Analysis): string {
+export function toJson(a: Analysis, comparison?: Comparison): string {
   return JSON.stringify(
     {
       summary: a.summary,
+      days: a.days,
+      sessions: a.sessions.slice(0, 50),
+      ...(comparison
+        ? {
+            comparison: {
+              ...comparison,
+              causes: comparison.causes.map(({ group, previous, ...x }) => ({ ...x, title: describe((group ?? previous)!).title })),
+            },
+          }
+        : {}),
       waste: a.groups.map((g) => ({ ...describe(g), kind: g.kind, group: g.group, costUsd: g.costUsd, tokens: g.tokens, count: g.count, sessions: g.sessions, examples: g.findings.slice(0, 20) })),
     },
     null,

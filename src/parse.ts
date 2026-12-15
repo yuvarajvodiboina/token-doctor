@@ -65,6 +65,7 @@ const RELEVANT = /"type":"assistant"|"tool_result"|"compact_boundary"/;
  */
 export async function parseFile(file: string): Promise<Chain | undefined> {
   const chain: Chain = {
+    agent: 'claude',
     file,
     sessionId: path.basename(file, '.jsonl'),
     project: '',

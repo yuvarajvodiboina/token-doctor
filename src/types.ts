@@ -15,7 +15,7 @@ export interface ToolUse {
   filePath?: string;
   /** Read only: whether a line range was requested. */
   ranged?: boolean;
-  /** Bash only: the command, trimmed to 200 chars. */
+  /** Shell tools (Bash, Codex exec_command/shell): the command, trimmed to 200 chars. */
   command?: string;
 }
 
@@ -43,8 +43,12 @@ export interface Call {
   toolUses: ToolUse[];
 }
 
+export type Agent = 'claude' | 'codex' | 'gemini';
+export const AGENT_NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
+
 /** One linear conversation: a main session file or one subagent file. */
 export interface Chain {
+  agent: Agent;
   file: string;
   sessionId: string;
   project: string;
@@ -81,4 +85,6 @@ export interface Summary {
   outputTokens: number;
   firstTs: number;
   lastTs: number;
+  /** Spend and activity per agent, for agents that had any calls. */
+  agents: Partial<Record<Agent, { sessions: number; calls: number; costUsd: number }>>;
 }
