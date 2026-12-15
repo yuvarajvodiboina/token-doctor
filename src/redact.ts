@@ -27,7 +27,14 @@ export function redact(a: Analysis): Analysis {
           return { ...base, group: name, detail: f.detail.replace(/^.*? read (\d+)×/, `${name} read $1×`) };
         }
         // "npm test: 12.0k tokens, carried 4 more turns — npm test --all ./src" keeps the label only.
-        if (f.kind === 'large_output') return { ...base, detail: f.detail.replace(/ — .*$/, '') };
+        if (f.kind === 'large_output') {
+          // "python3 /Users/me/x.py" → "python3 file", "/opt/me/bin/tool" → "tool".
+          const group = f.group
+            .split(' ')
+            .map((w, i) => (i === 0 ? w.split(/[\\/]/).pop() || w : /[\\/.~]/.test(w) ? 'file' : w))
+            .join(' ');
+          return { ...base, group, detail: `${group}: ${f.detail.replace(/ — .*$/, '').replace(/^.*?: /, '')}` };
+        }
         return base;
       }),
     })),

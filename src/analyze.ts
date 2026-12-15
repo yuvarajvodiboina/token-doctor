@@ -2,7 +2,7 @@ import { detectAll, type DetectOptions } from './detectors.ts';
 import { attributeResults } from './parse.ts';
 import { callCost } from './pricing.ts';
 import { defaultDirs, findAll, Reader, type SourceDirs } from './sources/index.ts';
-import type { Agent, Chain, Finding, FindingKind, Summary } from './types.ts';
+import type { Agent, Call, Chain, Finding, FindingKind, Summary } from './types.ts';
 
 export interface AnalyzeOptions extends DetectOptions {
   /** Claude Code projects folder (kept for --dir). */
@@ -118,7 +118,7 @@ export function summarize(chains: Chain[], fromMs: number, toMs = Infinity): Sum
   for (const ch of chains) {
     let any = false;
     for (const c of ch.calls) {
-      if (c.ts < fromMs || c.ts >= toMs || seen.has(c.id)) continue;
+      if (c.duplicate || c.ts < fromMs || c.ts >= toMs || seen.has(c.id)) continue;
       seen.add(c.id);
       any = true;
       s.calls++;
@@ -153,11 +153,52 @@ export function summarize(chains: Chain[], fromMs: number, toMs = Infinity): Sum
   return s;
 }
 
+const NONE: never[] = Object.freeze([]) as unknown as never[];
+
+/** A call reduced to its usage, with the model name shared between calls. */
+function lean(c: Call, models: Map<string, string>): Call {
+  let model = models.get(c.model);
+  if (model === undefined) models.set(c.model, (model = c.model));
+  return {
+    id: c.id,
+    ts: c.ts,
+    model,
+    input: c.input,
+    cacheRead: c.cacheRead,
+    cacheWrite: c.cacheWrite,
+    cacheWrite5m: c.cacheWrite5m,
+    cacheWrite1h: c.cacheWrite1h,
+    output: c.output,
+    ...(c.fast ? { fast: true } : {}),
+    afterCompaction: c.afterCompaction,
+    incoming: NONE,
+    toolUses: NONE,
+  };
+}
+
+const usageSize = (c: Call): number => c.input + c.cacheRead + c.cacheWrite + c.output;
+
+/** Keep one copy of each response, the one with the most usage recorded; flag the others. */
+export function markDuplicates(chains: Chain[]): void {
+  const best = new Map<string, Call>();
+  for (const ch of chains) {
+    for (const c of ch.calls) {
+      const b = best.get(c.id);
+      if (!b) best.set(c.id, c);
+      else if (usageSize(c) > usageSize(b)) {
+        b.duplicate = true;
+        best.set(c.id, c);
+      } else c.duplicate = true;
+    }
+  }
+}
+
 /** Read and analyse every log once, with findings from sinceMs on. */
 export async function collect(opt: AnalyzeOptions): Promise<Collected> {
   const dirs = { ...defaultDirs(), ...(opt.dir ? { claude: opt.dir } : {}), ...opt.dirs };
   const { files, skipped } = findAll(dirs, new Set(opt.agents ?? ALL_AGENTS), opt.sinceMs);
   const reader = new Reader();
+  const models = new Map<string, string>();
   const chains: Chain[] = [];
   const findings = new Map<string, Finding>();
   let done = 0;
@@ -168,13 +209,11 @@ export async function collect(opt: AnalyzeOptions): Promise<Collected> {
     if (opt.project && !ch.project.includes(opt.project)) continue;
     attributeResults(ch);
     for (const fd of detectAll(ch, opt)) if (!findings.has(fd.key)) findings.set(fd.key, fd);
-    // Drop per-call detail we no longer need, to keep memory flat on large histories.
-    for (const c of ch.calls) {
-      c.incoming = [];
-      c.toolUses = [];
-    }
+    // Keep only what totals and windows need: about a quarter of the memory on large histories.
+    ch.calls = ch.calls.map((c) => lean(c, models));
     chains.push(ch);
   }
+  markDuplicates(chains);
   return { chains, findings: [...findings.values()], skipped };
 }
 
@@ -194,7 +233,7 @@ export function windowOf(col: Collected, fromMs: number, toMs = Infinity): Analy
   const seen = new Set<string>();
   for (const ch of col.chains) {
     for (const c of ch.calls) {
-      if (c.ts < fromMs || c.ts >= toMs || seen.has(c.id)) continue;
+      if (c.duplicate || c.ts < fromMs || c.ts >= toMs || seen.has(c.id)) continue;
       seen.add(c.id);
       const cost = callCost(c) ?? 0;
       dayOf(c.ts).costUsd += cost;
@@ -221,7 +260,10 @@ export function windowOf(col: Collected, fromMs: number, toMs = Infinity): Analy
   if (summary.calls) {
     const start = Number.isFinite(fromMs) && fromMs > 0 ? fromMs : summary.firstTs;
     const end = Number.isFinite(toMs) ? toMs - 1 : Math.max(summary.lastTs, Date.now());
-    for (let t = new Date(new Date(start).toDateString()).getTime(); t <= end; t += 86_400_000) dayOf(t + 12 * 3_600_000);
+    // Step by calendar date, not by 24 hours: days are 23 or 25 hours long when clocks change.
+    const d = new Date(start);
+    d.setHours(12, 0, 0, 0);
+    for (; localDay(d.getTime()) <= localDay(end); d.setDate(d.getDate() + 1)) dayOf(d.getTime());
   }
   const rows: SessionRow[] = [...sessions.values()]
     .map(({ byKind, ...r }) => ({ ...r, topKind: [...byKind.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] }))

@@ -53,7 +53,7 @@ Ranks the causes of waste by cost, with a fix for each.
 
 | Option | |
 |---|---|
-| `--since 7d` | `24h`, `2w`, `90d` or a date like `2026-12-01` (default `30d`) |
+| `--since 7d` | `24h`, `2w`, `90d`, a date like `2026-12-01` (local midnight) or a time like `2026-12-01T09:00` (default `30d`) |
 | `--agent claude,codex` | which agents to read: `claude`, `codex`, `gemini` (default: all found) |
 | `--project <text>` | only sessions whose project path contains the text |
 | `--compare` | compare with the period of the same length before: spend, waste share, each cause, and what better habits saved |
@@ -130,8 +130,8 @@ FAIL  Waste share in the last 7d: 23.4% (limit 20.0%)
 
 ## How the numbers are worked out
 
-- Claude Code writes one log line per content block and repeats the usage on each, and resumed sessions copy earlier history into a new file. Calls are counted once by message id (response id for Codex), across all files.
-- Prices are first-party API list prices from Anthropic, OpenAI and Google (standard tier, read December 2026), including OpenAI's long-context rate above 272K tokens, Gemini's above 200K, and dated price changes. Anthropic cache writes cost 1.25× (5 minutes) or 2× (1 hour) the input price. Models without a known price are listed as unpriced, not guessed.
+- Claude Code writes one log line per content block and repeats the usage on each, and resumed sessions copy earlier history into a new file, sometimes with the usage zeroed. Calls are counted once by message id (response id for Codex), across all files, using the copy with the full usage.
+- Prices are first-party API list prices from Anthropic, OpenAI and Google (standard tier, read December 2026), including OpenAI's long-context rate above 272K tokens, Gemini's above 200K, and dated price changes. Anthropic cache writes cost 1.25× (5 minutes) or 2× (1 hour) the input price, and fast mode doubles every rate. Models without a known price are listed as unpriced, not guessed.
 - On a subscription the dollars aren't billed. They show relative weight: what drains your usage limits fastest.
 - Checked against Claude Code's own per-session cost records, session totals come out 1–8% lower, most likely because background requests such as compaction summaries never appear in the transcript.
 - `--compare` judges habits by **waste as a share of spend**, so a quieter week isn't mistaken for a better one. "Saved" is what this period would have cost at the previous period's waste share, minus what it did cost.

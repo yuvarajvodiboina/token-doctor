@@ -424,3 +424,121 @@ test('--out into a folder that does not exist gives a plain error and exit 2', (
   assert.equal(r.status, 2);
   assert.match(r.stderr, /that folder does not exist/);
 });
+
+// ---------- deep scan, round 2
+
+import { markDuplicates, summarize } from '../src/analyze.ts';
+import { parseSince } from '../src/since.ts';
+import { clean } from '../src/report.ts';
+import { parseFile } from '../src/parse.ts';
+
+test('--since rejects a bare number, US dates and impossible dates instead of guessing', () => {
+  assert.throws(() => parseSince('7'), /Add a unit: 7d/);
+  assert.throws(() => parseSince('12/01'), /Can't read/);
+  assert.throws(() => parseSince('2026-02-30'), /does not exist/);
+  assert.equal(parseSince('7D', 1e12), 1e12 - 7 * 86_400_000);
+  assert.equal(parseSince('2026-12-01T09:30:00Z'), Date.parse('2026-12-01T09:30:00Z'));
+  assert.equal(parseSince('2026-12-01'), new Date(2026, 11, 1).getTime());
+});
+
+test('prices: Opus 4 and 4.1, Sonnet 4.5 long context, Haiku 5.5 over 100K, and fast mode', () => {
+  assert.equal(priceFor('claude-opus-4-1-20250805')!.input, 15);
+  assert.equal(priceFor('claude-opus-4-20250514')!.output, 75);
+  assert.equal(priceFor('claude-opus-4-5-20251101')!.input, 5);
+  assert.equal(priceFor('claude-opus-4-8')!.input, 5);
+  assert.equal(ratesFor(call({ model: 'claude-sonnet-4-5-20250929', cacheRead: 250_000 }))!.input, 6 / 1e6);
+  assert.equal(ratesFor(call({ model: 'claude-haiku-5-5', input: 50_000 }))!.input, 0.1 / 1e6);
+  assert.equal(ratesFor(call({ model: 'claude-haiku-5-5', input: 150_000 }))!.input, 0.5 / 1e6);
+  const std = call({ input: 1000, cacheRead: 1000, cacheWrite: 1000, cacheWrite1h: 1000, output: 1000 });
+  near(callCost({ ...std, fast: true })!, 2 * callCost(std)!);
+  assert.equal(ratesFor({ ...call({ model: 'gpt-6.1-sol' }), fast: true })!.input, 2 / 1e6, 'fast mode is Anthropic only');
+});
+
+test('Claude Code parser: fast mode is read from usage.speed, and ids that are not strings are skipped', async () => {
+  const p = path.join(tempDir(), 's.jsonl');
+  const line = (id: unknown, speed: string) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-10T10:00:00Z', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 1, speed } } });
+  fs.writeFileSync(p, [line('m1', 'fast'), line('m2', 'standard'), line({ x: 1 }, 'fast'), line(7, 'fast')].join('\n'));
+  const ch = (await parseFile(p))!;
+  assert.deepEqual(ch.calls.map((c) => [c.id, c.fast]), [['m1', true], ['m2', false]]);
+});
+
+test('a response copied into a resumed session with zeroed usage is counted at its real usage', () => {
+  const real = call({ id: 'm', input: 1000, output: 10 });
+  const zero = call({ id: 'm' });
+  const chains = [
+    { agent: 'claude' as const, file: 'a', sessionId: 'resumed', project: '/p', isSubagent: false, calls: [zero] },
+    { agent: 'claude' as const, file: 'b', sessionId: 'original', project: '/p', isSubagent: false, calls: [real] },
+  ];
+  markDuplicates(chains);
+  const s = summarize(chains, 0);
+  assert.equal(s.calls, 1);
+  assert.equal(s.inputTokens, 1000);
+  assert.deepEqual(Object.keys(s.agents), ['claude']);
+  assert.equal(windowOf({ chains, findings: [], skipped: 0 }, 0).sessions[0]!.sessionId, 'original');
+});
+
+test('daily rows: one per calendar day when clocks go back (New York, November)', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    const calls = Array.from({ length: 30 }, (_, d) => call({ id: 'c' + d, ts: new Date(2026, 9, 20 + d, 23, 30).getTime(), input: 1e6 }));
+    const a = windowOf({ chains: [{ agent: 'claude', file: 'f', sessionId: 's', project: '/p', isSubagent: false, calls }], findings: [], skipped: 0 }, new Date(2026, 9, 20).getTime(), new Date(2026, 10, 19).getTime());
+    assert.equal(a.days.length, 30);
+    assert.equal(a.days.at(-1)!.day, '2026-11-18');
+    assert.ok(a.days.every((d) => d.costUsd > 0));
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
+});
+
+test('text from logs loses invisible and bidirectional characters', () => {
+  assert.equal(clean('a\u202egnp.exe\u200b\u2066b\ufeff'), 'agnp.exeb');
+});
+
+test('the hook exits 0 even on options it does not know, since exit 2 would block the prompt', () => {
+  const r = spawnSync(process.execPath, [CLI, 'hook', '--no-such-flag'], { input: '{}', encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
+});
+
+test('redact turns paths inside command labels into "file"', async () => {
+  const dir = tempDir();
+  const t = new Transcript('s', '/Users/me/x')
+    .assistant('m1', '2026-12-01T10:00:00Z', { write: 10_000 }, { tools: [{ id: 'b', name: 'Bash', input: { command: 'python3 /Users/me/secret/run.py --all' } }, { id: 'c', name: 'Bash', input: { command: '/opt/me/bin/tool x' } }] })
+    .toolResult('b', '2026-12-01T10:00:01Z', tokensOf(9000))
+    .toolResult('c', '2026-12-01T10:00:01Z', tokensOf(9000))
+    .assistant('m2', '2026-12-01T10:00:02Z', { read: 10_000, write: 18_000 })
+    .assistant('m3', '2026-12-01T10:00:03Z', { read: 28_000, write: 10 });
+  write(dir, 'p/s.jsonl', t);
+  const json = JSON.stringify(redact(await analyze({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 })));
+  assert.ok(!/secret|\/opt\/me|run\.py/.test(json), json);
+  assert.match(json, /python3 file/);
+});
+
+test('fix only treats token-doctor itself as its hook', () => {
+  assert.equal(fix.isOurHook({ command: 'my-token-doctor hook' }), false);
+  assert.equal(fix.isOurHook({ command: 'token-doctor hooks-report' }), false);
+  for (const c of ['token-doctor hook', 'npx -y token-doctor@0.2.0 hook --block', '/usr/local/bin/token-doctor hook', 'C:\\npm\\token-doctor.cmd hook']) assert.equal(fix.isOurHook({ command: c }), true, c);
+});
+
+test('HTML: the CSP allows exactly the page script, by hash', async () => {
+  const html = renderHtml(await emptyAnalysis(), { version: '0', sinceLabel: 'x', top: 5 });
+  const body = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+  const hash = (await import('node:crypto')).createHash('sha256').update(body).digest('base64');
+  assert.ok(html.includes(`script-src 'sha256-${hash}'`));
+  assert.ok(!/script-src[^;"]*unsafe-inline/.test(html));
+});
+
+test('Gemini: prompt tokens of built-in tools count as input', async () => {
+  const chats = path.join(tempDir(), 'tmp', 'h', 'chats');
+  fs.mkdirSync(chats, { recursive: true });
+  const f = path.join(chats, 'session-x.jsonl');
+  fs.writeFileSync(f, [{ sessionId: 'g' }, { id: 'm', type: 'gemini', timestamp: '2026-12-10T10:00:00Z', model: 'gemini-3.1-pro', tokens: { input: 100, cached: 0, output: 1, tool: 40 } }].map((x) => JSON.stringify(x)).join('\n'));
+  assert.equal((await parseGeminiFile(f, new Map()))!.calls[0]!.input, 140);
+});
+
+test('the empty report names the agents searched', () => {
+  const r = spawnSync(process.execPath, [CLI, '--agent', 'codex', '--codex-dir', tempDir()], { encoding: 'utf8' });
+  assert.match(r.stdout, /^No Codex activity found/);
+});

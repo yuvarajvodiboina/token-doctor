@@ -1,7 +1,14 @@
+import crypto from 'node:crypto';
 import type { Analysis, Day, Group } from './analyze.ts';
 import { change, type Comparison, wasteOf } from './compare.ts';
 import { clean, describe, tail, tokens, usd } from './report.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
+
+/** The page's only script: tooltips. The CSP allows it by hash, so no injected script could run. */
+const SCRIPT = `(function(){var t=document.getElementById('tip');function show(e){var el=e.target.closest('[data-tip]');if(!el)return;t.textContent=el.getAttribute('data-tip');var r=el.getBoundingClientRect();var x=e.clientX||r.left+r.width/2,y=e.clientY||r.top;t.style.left=Math.min(x+12,innerWidth-310)+'px';t.style.top=(y-36)+'px';t.style.opacity=1}function hide(){t.style.opacity=0}
+document.addEventListener('mousemove',function(e){if(e.target.closest&&e.target.closest('[data-tip]'))show(e);else hide()});document.addEventListener('focusin',show);addEventListener('scroll',hide,{passive:true});document.addEventListener('focusout',hide)})();
+`;
+const SCRIPT_HASH = `sha256-${crypto.createHash('sha256').update(SCRIPT).digest('base64')}`;
 
 /** HTML-escape text from logs; control characters are dropped first. */
 const h = (s: string | number): string =>
@@ -126,7 +133,7 @@ export function renderHtml(a: Analysis, o: HtmlOptions): string {
   const c = o.comparison;
   const tiles = [
     ['Spend', money(s.costUsd), 'at API list prices'],
-    ['Tokens', tokens(totalIn + s.outputTokens), `${s.sessions} sessions`],
+    ['Tokens', tokens(totalIn + s.outputTokens), `${s.sessions} session${s.sessions === 1 ? '' : 's'}`],
     ['Cache hit', pct(hit), 'of prompt tokens read from cache'],
     ['Avoidable waste', money(waste), `${pct(s.costUsd ? waste / s.costUsd : 0)} of spend`],
   ];
@@ -166,7 +173,7 @@ export function renderHtml(a: Analysis, o: HtmlOptions): string {
 
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '${SCRIPT_HASH}'">
 <title>Token Doctor report</title>
 <style>
 .viz-root{color-scheme:light;--surface-1:#ffffff;--surface-2:#f6f6f4;--text-primary:#191919;--text-secondary:#666666;--grid:#e6e6e6;--axis:#bdbdbd;--series-1:#257de0;--series-2:#f47230;--good:#006c10;--bad:#c4302f}
@@ -213,9 +220,6 @@ ${shown.length ? `<h2>Where the waste comes from</h2>${causesChart(a.groups)}${c
 ${sessions ? `<h2>Sessions with the most waste</h2><div class="scroll"><table><thead><tr><th>Last used</th><th>Agent</th><th>Project</th><th class="n">Spend</th><th class="n">Waste</th><th>Main cause</th></tr></thead><tbody>${sessions}</tbody></table></div>` : ''}
 <footer>Costs are at API list prices; on a subscription they show what drains your usage limits. Made with token-doctor ${h(o.version)} · <code>npx token-doctor --html</code></footer>
 </main><div id="tip" role="tooltip"></div></div>
-<script>
-(function(){var t=document.getElementById('tip');function show(e){var el=e.target.closest('[data-tip]');if(!el)return;t.textContent=el.getAttribute('data-tip');var r=el.getBoundingClientRect();var x=e.clientX||r.left+r.width/2,y=e.clientY||r.top;t.style.left=Math.min(x+12,innerWidth-310)+'px';t.style.top=(y-36)+'px';t.style.opacity=1}function hide(){t.style.opacity=0}
-document.addEventListener('mousemove',function(e){if(e.target.closest&&e.target.closest('[data-tip]'))show(e);else hide()});document.addEventListener('focusin',show);addEventListener('scroll',hide,{passive:true});document.addEventListener('focusout',hide)})();
-</script></body></html>
+<script>${SCRIPT}</script></body></html>
 `;
 }

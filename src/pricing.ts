@@ -48,11 +48,17 @@ const TABLE: Array<[prefix: string, price: Price]> = [
   ['claude-mythos-5', A(10, 50, 1)],
   ['claude-opus-5-5', A(4, 20, 0.2)],
   ['claude-opus-5', A(5, 25, 0.5)],
+  // Opus 4 and 4.1 were priced higher than the later 4.x models.
+  ['claude-opus-4-1', A(15, 75, 1.5)],
+  ['claude-opus-4-2025', A(15, 75, 1.5)],
   ['claude-opus-4', A(5, 25, 0.5)],
   ['claude-sonnet-5-5', A(2, 10, 0.1)],
   ['claude-sonnet-5', A(2, 10, 0.2)],
+  // Sonnet 4 and 4.5 with the 1M context window: prompts over 200K tokens cost more.
+  ['claude-sonnet-4-5', { ...A(3, 15, 0.3), long: { over: 200_000, input: 6, cacheRead: 0.6, output: 22.5 } }],
+  ['claude-sonnet-4-2025', { ...A(3, 15, 0.3), long: { over: 200_000, input: 6, cacheRead: 0.6, output: 22.5 } }],
   ['claude-sonnet-4', A(3, 15, 0.3)],
-  ['claude-haiku-5-5', A(0.1, 0.5, 0.01)],
+  ['claude-haiku-5-5', { ...A(0.1, 0.5, 0.01), long: { over: 100_000, input: 0.5, cacheRead: 0.05, output: 2.5 } }],
   ['claude-haiku-4', A(1, 5, 0.1)],
   // OpenAI. Prompts over 272K tokens are billed at the long-context rate.
   ['gpt-6.3-astra', O(8, 0.4, 40, [16, 0.8, 60])],
@@ -116,19 +122,21 @@ export function priceFor(model: string, ts = Date.now()): Price | undefined {
 const M = 1_000_000;
 
 /** Per-token rates for a call, using its date and its prompt size for long-context tiers. */
-export function ratesFor(c: Pick<Call, 'model' | 'ts' | 'input' | 'cacheRead' | 'cacheWrite'>): Rates | undefined {
+export function ratesFor(c: Pick<Call, 'model' | 'ts' | 'input' | 'cacheRead' | 'cacheWrite'> & { fast?: boolean }): Rates | undefined {
   const p = priceFor(c.model, c.ts || Date.now());
   if (!p) return undefined;
   const prompt = c.input + c.cacheRead + c.cacheWrite;
   const t = p.long && prompt > p.long.over ? p.long : p;
   const w = WRITE[p.provider];
+  // Anthropic's fast mode bills every token class at twice the standard rate.
+  const x = c.fast && p.provider === 'anthropic' ? 2 : 1;
   return {
     provider: p.provider,
-    input: t.input / M,
-    output: t.output / M,
-    cacheRead: t.cacheRead / M,
-    write5m: (t.input * w.short) / M,
-    write1h: (t.input * w.long) / M,
+    input: (t.input * x) / M,
+    output: (t.output * x) / M,
+    cacheRead: (t.cacheRead * x) / M,
+    write5m: (t.input * w.short * x) / M,
+    write1h: (t.input * w.long * x) / M,
   };
 }
 

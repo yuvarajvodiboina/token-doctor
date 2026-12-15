@@ -106,7 +106,7 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
 
     if (o.type !== 'assistant' || o.isApiErrorMessage) continue;
     const m = o.message;
-    if (!m?.id || !m.usage || m.model === '<synthetic>') continue;
+    if (typeof m?.id !== 'string' || !m.id || !m.usage || typeof m.usage !== 'object' || m.model === '<synthetic>') continue;
     const u = m.usage;
     const blocks: any[] = Array.isArray(m.content) ? m.content : [];
 
@@ -115,8 +115,8 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
       call = {
         id: m.id,
         ts: Date.parse(o.timestamp) || 0,
-        model: String(m.model ?? 'unknown'),
-        version: o.version,
+        model: typeof m.model === 'string' ? m.model : 'unknown',
+        version: typeof o.version === 'string' ? o.version : undefined,
         input: 0,
         cacheRead: 0,
         cacheWrite: 0,
@@ -140,6 +140,7 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
       call.cacheWrite5m = num(u.cache_creation?.ephemeral_5m_input_tokens);
       call.cacheWrite1h = num(u.cache_creation?.ephemeral_1h_input_tokens);
       call.output = num(u.output_tokens);
+      call.fast = u.speed === 'fast';
     }
     const reason = m.diagnostics?.cache_miss_reason;
     if (reason?.type) {

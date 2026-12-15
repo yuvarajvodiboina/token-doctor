@@ -25,7 +25,7 @@ export interface Files {
   claudeMd: string;
 }
 
-export const isOurHook = (h: any): boolean => typeof h?.command === 'string' && /\btoken-doctor(@[\w.-]+)?\s+hook\b/.test(h.command);
+export const isOurHook = (h: any): boolean => typeof h?.command === 'string' && /(^|[\s/\\])token-doctor(\.cmd)?(@[\w.-]+)?\s+hook(\s|$)/.test(h.command);
 
 export function hasHook(settings: Record<string, any>): boolean {
   const hooks = settings.hooks;
@@ -182,7 +182,7 @@ export function plan(a: Analysis, files: Files, hookCommand: string, block: bool
       changes.push({
         id: 'claude_md',
         file: 'claude_md',
-        title: 'Add token-hygiene instructions to your CLAUDE.md',
+        title: files.claudeMd.includes(MARK_START) ? 'Update the token-hygiene instructions in your CLAUDE.md' : 'Add token-hygiene instructions to your CLAUDE.md',
         why: 'Tells the agent to keep its own output small. The block sits between markers, so token-doctor can update or remove it without touching the rest.',
         preview: block,
       });

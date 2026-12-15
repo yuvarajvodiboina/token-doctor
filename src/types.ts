@@ -32,6 +32,8 @@ export interface Call {
   cacheWrite5m: number;
   cacheWrite1h: number;
   output: number;
+  /** Anthropic fast mode (usage.speed "fast"), billed at twice the standard rate. */
+  fast?: boolean;
   /** Server-side cache diagnostics, when Claude Code recorded them. */
   missReason?: string;
   missTokens?: number;
@@ -41,6 +43,11 @@ export interface Call {
   incoming: ToolResult[];
   /** Tool calls the model made in this response. */
   toolUses: ToolUse[];
+  /**
+   * Set on copies of a response that another file holds more fully. Resumed and forked sessions
+   * copy earlier history, sometimes with the usage zeroed; only the fullest copy is counted.
+   */
+  duplicate?: boolean;
 }
 
 export type Agent = 'claude' | 'codex' | 'gemini';

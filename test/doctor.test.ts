@@ -180,7 +180,7 @@ test('--project and --since filter what is reported', async () => {
 
 test('empty history renders a helpful message', async () => {
   const a = await analyze({ agents: ["claude"], dir: tempDir(), ...opt });
-  assert.match(render(a, { top: 5, details: false, sinceLabel: 'in the last 7d', style: plain }), /No Claude Code activity found in the last 7d/);
+  assert.match(render(a, { top: 5, details: false, sinceLabel: 'in the last 7d', style: plain, searched: 'Claude Code' }), /No Claude Code activity found in the last 7d/);
 });
 
 test('command labels skip cd and keep the meaningful words', () => {

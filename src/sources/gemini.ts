@@ -111,7 +111,8 @@ export async function parseGeminiFile(file: string, knownDirs: Map<string, strin
       if (tc.result != null) results.push({ toolUseId: u.id, weight: Math.ceil(JSON.stringify(tc.result).length / 4), tokens: 0 });
     }
     if (t && typeof t === 'object') {
-      const prompt = num(t.input);
+      // Prompt tokens of Gemini's built-in tools (search, code execution) are billed as input too.
+      const prompt = num(t.input) + num(t.tool);
       const cached = Math.min(num(t.cached), prompt);
       const call: Call = {
         id: `gemini:${chain.sessionId}:${m.id}`,

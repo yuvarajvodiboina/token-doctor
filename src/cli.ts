@@ -13,7 +13,7 @@ import { renderHtml } from './html.ts';
 import { redact } from './redact.ts';
 import { color, plain, render, toJson } from './report.ts';
 import { parseSince } from './since.ts';
-import type { Agent } from './types.ts';
+import { AGENT_NAMES, type Agent } from './types.ts';
 
 // Same relative path from src/ and dist/.
 const VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -216,6 +216,7 @@ async function report(values: Record<string, any>): Promise<number> {
       details: values.details,
       sinceLabel: `in the ${sinceLabelOf(opt.since)}`,
       style: useColor ? color : plain,
+      searched: (opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x]).join(' or '),
       comparison,
       previousLabel,
     }),
@@ -258,6 +259,9 @@ async function runFix(values: Record<string, any>): Promise<number> {
     // Once installed in blocking mode, a later fix keeps it blocking.
     const block = values.block || fix.hookBlocks(before.settings);
     const changes = fix.plan(a, before, cmd, block);
+    if (before.settings.disableAllHooks === true) {
+      process.stdout.write('Note: "disableAllHooks" is on in your settings, so Claude Code runs no hooks, the token-doctor one included.\n');
+    }
     if (!changes.length) {
       process.stdout.write('Nothing to fix: your setup already has everything token-doctor would add.\n');
       return 0;
@@ -351,6 +355,11 @@ main().then(
     process.exitCode = code;
   },
   (err: unknown) => {
+    // A hook that exits 2 makes Claude Code block the user's prompt: the hook stays silent instead.
+    if (process.argv[2] === 'hook') {
+      process.exitCode = 0;
+      return;
+    }
     process.stderr.write(`token-doctor: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
   },

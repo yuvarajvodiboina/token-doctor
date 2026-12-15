@@ -25,7 +25,7 @@ export function tokens(n: number): string {
  * Text from logs (commands, paths, model names) is untrusted: drop control characters so it
  * cannot carry terminal escape sequences (retitling, clearing the screen, OSC 52 clipboard writes).
  */
-export const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+export const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '');
 /** Last n parts of a path, for / and \\ separators alike. */
 export const tail = (p: string, n: number): string => p.split(/[\\/]/).slice(-n).join('/');
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -125,6 +125,8 @@ export interface RenderOptions {
   comparison?: Comparison;
   /** Label of the previous period, e.g. "the 7 days before". */
   previousLabel?: string;
+  /** The agents searched, for the empty-result message ("Claude Code or Codex"). */
+  searched?: string;
 }
 
 export function render(a: Analysis, o: RenderOptions): string {
@@ -132,7 +134,7 @@ export function render(a: Analysis, o: RenderOptions): string {
   const s = a.summary;
   const L: string[] = [];
   if (!s.calls) {
-    return `No Claude Code activity found ${o.sinceLabel}.\nTry --since 90d, or --dir if your logs are elsewhere.\n`;
+    return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}.\nTry --since 90d, or --dir, --codex-dir or --gemini-dir if your logs are elsewhere.\n`;
   }
   const totalIn = s.inputTokens + s.cacheReadTokens + s.cacheWriteTokens;
   const hit = totalIn ? s.cacheReadTokens / totalIn : 0;
