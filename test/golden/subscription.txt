@@ -1,0 +1,25 @@
+Token Doctor · Claude Code + Codex + Gemini CLI · 3 sessions · Dec 4 – Dec 5
+Usage 714.3k tokens · cache hit 38% · subscription (≈ $1.34 if billed at API prices)
+Claude Code 4.6% · Codex 9.3% · Gemini CLI 86%
+vs Dec 1-3: usage -51% · waste 46% → 7% of usage · ≈ 40% of usage saved by better habits
+
+Avoidable usage  7% of your usage went here (≈ $0.09 at API prices)
+
+1  Cache expired while idle  4.3% of usage (was 17%)  1× in 1 session · 30.1k tokens
+   The cache lives about 30 minutes after its last use. The first turn after a longer pause re-sends the whole conversation at full price.
+   Fix: After a long break, start a new session for the next task instead of continuing a long one.
+   - Dec 4, 10:46 · api · 30.1k tokens rewritten after a 45 min pause · 4.3%
+
+2  Large tool output carried forward  2.5% of usage (was 5.5%)  2× in 2 sessions · 16.4k tokens
+   Big command or tool results stay in the context and are paid for again on every later turn. The amount shown is for the part above the size limit.
+   · python train.py ×1 · 6.3k tokens · 1.3%
+   · cargo build ×1 · 10.1k tokens · 1.3%
+   Fix: Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.
+   - Dec 5, 08:02 · gemini project b2f2bb12 · python train.py: 6.3k tokens, carried 0 more turns — python train.py --epochs 3 · 1.3%
+   - Dec 4, 10:01 · api · cargo build: 10.1k tokens, carried 1 more turn — cargo build --release · 1.3%
+
+Shares are weighted by API list prices, the closest public guide to how plan limits are used. Subscription detected from your login; --plan api shows dollars.
+
+Next steps
+  token-doctor fix        apply these fixes to Claude Code (asks before each change)
+  token-doctor --open     the same report with charts, in your browser

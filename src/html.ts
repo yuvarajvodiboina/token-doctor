@@ -3,6 +3,7 @@ import type { Analysis, Day, Group } from './analyze.ts';
 import { change, type Comparison, wasteOf } from './compare.ts';
 import { clean, describe, tail, tokens, usd } from './report.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
+import { API, amount, share, type Units } from './units.ts';
 
 /** The page's only script: tooltips. The CSP allows it by hash, so no injected script could run. */
 const SCRIPT = `(function(){var t=document.getElementById('tip');function show(e){var el=e.target.closest('[data-tip]');if(!el)return;t.textContent=el.getAttribute('data-tip');var r=el.getBoundingClientRect();var x=e.clientX||r.left+r.width/2,y=e.clientY||r.top;t.style.left=Math.min(x+12,innerWidth-310)+'px';t.style.top=(y-36)+'px';t.style.opacity=1}function hide(){t.style.opacity=0}
@@ -42,7 +43,14 @@ function barPath(x: number, y: number, w: number, hgt: number, r = 4): string {
 }
 
 /** Daily spend as stacked bars: the rest of spend at the baseline, avoidable waste on top. */
-function dailyChart(days: Day[]): string {
+function dailyChart(rawDays: Day[], u: Units): string {
+  const sub = u.plan === 'subscription';
+  // On a subscription the bars show each day's share of the period's usage, in percent.
+  const k = sub ? (u.totalUsd ? 100 / u.totalUsd : 0) : 1;
+  const days = rawDays.map((d) => ({ ...d, costUsd: d.costUsd * k, wasteUsd: d.wasteUsd * k }));
+  // Ticks share one format, set by the step: whole numbers when the step is 1 or more.
+  const tick = (v: number, step: number): string =>
+    sub ? `${step >= 1 ? Math.round(v) : v.toFixed(1)}%` : step >= 1 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`;
   const W = 760;
   const H = 240;
   const m = { top: 12, right: 8, bottom: 40, left: 66 };
@@ -55,7 +63,7 @@ function dailyChart(days: Day[]): string {
   const out: string[] = [];
   for (let v = 0; v <= max + 1e-9; v += step) {
     out.push(`<line class="grid" x1="${m.left}" x2="${W - m.right}" y1="${y(v)}" y2="${y(v)}"/>`);
-    out.push(`<text class="tick" x="${m.left - 8}" y="${y(v) + 4}" text-anchor="end">${h(step >= 1 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`)}</text>`);
+    out.push(`<text class="tick" x="${m.left - 8}" y="${y(v) + 4}" text-anchor="end">${h(tick(v, step))}</text>`);
   }
   // At most 6 date labels, so they still fit when the chart is drawn at phone width.
   const every = Math.ceil(days.length / 6);
@@ -73,34 +81,37 @@ function dailyChart(days: Day[]): string {
       out.push(`<path class="s-waste" d="${barPath(x, yRest - gap - hWaste, bw, Math.max(hWaste, 1))}"/>`);
     } else if (rest > 0) out.push(`<path class="s-rest" d="${barPath(x, yRest, bw, hRest)}"/>`);
     else if (waste > 0) out.push(`<path class="s-waste" d="${barPath(x, y(waste), bw, hWaste)}"/>`);
-    const tip = `${dayLabel(d.day)}: spend ${usd(d.costUsd)}, of which avoidable ${usd(d.wasteUsd)}`;
+    const raw = rawDays[i]!;
+    const tip = sub
+      ? `${dayLabel(d.day)}: ${amount(raw.costUsd, u)} of the period's usage, of which avoidable ${amount(raw.wasteUsd, u)}`
+      : `${dayLabel(d.day)}: spend ${usd(raw.costUsd)}, of which avoidable ${usd(raw.wasteUsd)}`;
     out.push(`<rect class="hit" x="${m.left + i * slot}" y="${m.top}" width="${slot}" height="${ih}" tabindex="0" aria-label="${h(tip)}" data-tip="${h(tip)}"/>`);
     if (i % every === 0) out.push(`<text class="tick" x="${x + bw / 2}" y="${H - 12}" text-anchor="middle">${h(dayLabel(d.day))}</text>`);
   });
   out.push(`<line class="axis" x1="${m.left}" x2="${W - m.right}" y1="${y(0)}" y2="${y(0)}"/>`);
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily spend with avoidable waste">${out.join('')}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${sub ? 'Daily usage' : 'Daily spend'} with avoidable waste">${out.join('')}</svg>`;
 }
 
 /** Avoidable waste per cause, as horizontal bars with their values at the end. */
-function causesChart(groups: Group[]): string {
+function causesChart(groups: Group[], u: Units): string {
   const rows = groups.filter((g) => g.costUsd > 0.005).slice(0, 8);
   if (!rows.length) return '';
   const max = Math.max(...rows.map((g) => g.costUsd));
   // HTML rather than SVG, so labels wrap and stay readable on a phone.
   const out = rows.map((g) => {
     const title = describe(g).title;
-    const tip = `${title}: ${usd(g.costUsd)}, ${g.count}× in ${g.sessions} sessions`;
+    const tip = `${title}: ${amount(g.costUsd, u)}${u.plan === 'subscription' ? ' of usage' : ''}, ${g.count}× in ${g.sessions} sessions`;
     const share = Math.max(0.004, g.costUsd / max).toFixed(4);
     return (
       `<div class="bar-row" role="listitem" tabindex="0" aria-label="${h(tip)}" data-tip="${h(tip)}">` +
       `<span class="bar-label">${h(title)}</span>` +
-      `<span class="bar-track"><span class="bar" style="width:calc((100% - 76px) * ${share})"></span><span class="bar-value">${h(usd(g.costUsd))}</span></span></div>`
+      `<span class="bar-track"><span class="bar" style="width:calc((100% - 76px) * ${share})"></span><span class="bar-value">${h(amount(g.costUsd, u))}</span></span></div>`
     );
   });
   return `<div class="bars" role="list" aria-label="Avoidable waste by cause">${out.join('')}</div>`;
 }
 
-function contributors(g: Group): string[] {
+function contributors(g: Group, u: Units): string[] {
   if (g.kind !== 'large_output' && g.kind !== 'repeated_read') return [];
   const by = new Map<string, { cost: number; count: number }>();
   for (const f of g.findings) {
@@ -113,7 +124,7 @@ function contributors(g: Group): string[] {
   return [...by.entries()]
     .sort((a, b) => b[1].cost - a[1].cost)
     .slice(0, 3)
-    .map(([k, e]) => `${k} ×${e.count} · ${usd(e.cost)}`);
+    .map(([k, e]) => `${k} ×${e.count} · ${amount(e.cost, u)}`);
 }
 
 export interface HtmlOptions {
@@ -121,40 +132,61 @@ export interface HtmlOptions {
   sinceLabel: string;
   comparison?: Comparison;
   top: number;
+  /** Dollars (API) or shares of usage (subscription); API when left out. */
+  units?: Units;
 }
 
 export function renderHtml(a: Analysis, o: HtmlOptions): string {
   const s = a.summary;
+  const u: Units = { ...(o.units ?? API), totalUsd: s.costUsd };
+  const sub = u.plan === 'subscription';
+  const amt = (n: number): string => (sub ? amount(n, u) : money(n));
   const totalIn = s.inputTokens + s.cacheReadTokens + s.cacheWriteTokens;
   const hit = totalIn ? s.cacheReadTokens / totalIn : 0;
   const waste = wasteOf(a);
-  const agents = (Object.keys(s.agents) as Agent[]).map((k) => `${AGENT_NAMES[k]} ${money(s.agents[k]!.costUsd)}`).join(' · ');
+  const agents = (Object.keys(s.agents) as Agent[]).map((k) => `${AGENT_NAMES[k]} ${amt(s.agents[k]!.costUsd)}`).join(' · ');
   const shown = a.groups.filter((g) => g.costUsd > 0.005).slice(0, o.top);
   const c = o.comparison;
-  const tiles = [
-    ['Spend', money(s.costUsd), 'at API list prices'],
-    ['Tokens', tokens(totalIn + s.outputTokens), `${s.sessions} session${s.sessions === 1 ? '' : 's'}`],
-    ['Cache hit', pct(hit), 'of prompt tokens read from cache'],
-    ['Avoidable waste', money(waste), `${pct(s.costUsd ? waste / s.costUsd : 0)} of spend`],
-  ];
+  const sessionsText = `${s.sessions} session${s.sessions === 1 ? '' : 's'}`;
+  const tiles = sub
+    ? [
+        ['Usage', tokens(totalIn + s.outputTokens), `tokens in ${sessionsText}`],
+        ['Avoidable usage', pct(s.costUsd ? waste / s.costUsd : 0), 'of your usage went to waste'],
+        ['Cache hit', pct(hit), 'of prompt tokens read from cache'],
+        ['At API prices', money(s.costUsd), 'not a bill: you are on a subscription'],
+      ]
+    : [
+        ['Spend', money(s.costUsd), 'at API list prices'],
+        ['Tokens', tokens(totalIn + s.outputTokens), sessionsText],
+        ['Cache hit', pct(hit), 'of prompt tokens read from cache'],
+        ['Avoidable waste', money(waste), `${pct(s.costUsd ? waste / s.costUsd : 0)} of spend`],
+      ];
   const compareHtml = c
     ? `<section class="compare"><h2>Compared with the previous period</h2><div class="tiles">
-        <div class="tile"><div class="k">Spend</div><div class="v">${h(money(c.spendUsd))}</div><div class="d">${h(change(c.spendUsd, c.previousSpendUsd))} vs ${h(money(c.previousSpendUsd))}</div></div>
+        ${
+          sub
+            ? `<div class="tile"><div class="k">Usage</div><div class="v">${h(change(c.spendUsd, c.previousSpendUsd))}</div><div class="d">vs the period before</div></div>`
+            : `<div class="tile"><div class="k">Spend</div><div class="v">${h(money(c.spendUsd))}</div><div class="d">${h(change(c.spendUsd, c.previousSpendUsd))} vs ${h(money(c.previousSpendUsd))}</div></div>`
+        }
         <div class="tile"><div class="k">Waste share</div><div class="v">${h(pct(c.wasteShare))}</div><div class="d">was ${h(pct(c.previousWasteShare))}</div></div>
-        <div class="tile"><div class="k">${c.savedUsd >= 0 ? 'Saved by better habits' : 'Extra from worse habits'}</div><div class="v">${h(money(Math.abs(c.savedUsd)))}</div><div class="d">at this period's spend</div></div>
+        ${
+          (sub ? Math.abs(c.savedUsd) < 0.001 * s.costUsd : Math.abs(c.savedUsd) < 0.005)
+            ? `<div class="tile"><div class="k">Habits</div><div class="v">No change</div><div class="d">same waste share as before</div></div>`
+            : `<div class="tile"><div class="k">${c.savedUsd > 0 ? 'Saved by better habits' : 'Extra from worse habits'}</div><div class="v">${h(sub ? share(s.costUsd ? Math.abs(c.savedUsd) / s.costUsd : 0) : money(Math.abs(c.savedUsd)))}</div><div class="d">${sub ? 'of this period\'s usage' : 'at this period\'s spend'}</div></div>`
+        }
       </div>
-      <div class="scroll"><table><thead><tr><th>Cause</th><th class="n">Now</th><th class="n">Before</th><th class="n">Change</th></tr></thead><tbody>
+      <div class="scroll"><table><thead><tr><th>Cause</th><th class="n">Now</th><th class="n">Before</th>${sub ? '' : '<th class="n">Change</th>'}</tr></thead><tbody>
       ${c.causes
         .slice(0, 8)
-        .map((x) => `<tr><td>${h(describe((x.group ?? x.previous)!).title)}</td><td class="n">${h(usd(x.costUsd))}</td><td class="n">${h(usd(x.previousUsd))}</td><td class="n">${h(change(x.costUsd, x.previousUsd))}</td></tr>`)
+        .map((x) => `<tr><td>${h(describe((x.group ?? x.previous)!).title)}</td><td class="n">${h(sub ? amount(x.costUsd, u) : usd(x.costUsd))}</td><td class="n">${h(sub ? share(c.previousSpendUsd ? x.previousUsd / c.previousSpendUsd : 0) : usd(x.previousUsd))}</td>${sub ? '' : `<td class="n">${h(change(x.costUsd, x.previousUsd))}</td>`}</tr>`)
         .join('')}
       </tbody></table></div></section>`
     : '';
   const cards = shown
     .map((g, i) => {
       const d = describe(g);
-      const cs = contributors(g);
-      return `<article class="card"><div class="card-head"><span class="rank">${i + 1}</span><h3>${h(d.title)}</h3><span class="cost">${h(usd(g.costUsd))}</span></div>
+      const cs = contributors(g, u);
+      return `<article class="card"><div class="card-head"><span class="rank">${i + 1}</span><h3>${h(d.title)}</h3><span class="cost">${h(sub ? `${amount(g.costUsd, u)} of usage` : usd(g.costUsd))}</span></div>
         <p class="meta">${g.count}× in ${g.sessions} session${g.sessions === 1 ? '' : 's'} · ${h(tokens(g.tokens))} tokens</p>
         <p>${h(d.why)}</p>${cs.length ? `<ul>${cs.map((x) => `<li>${h(x)}</li>`).join('')}</ul>` : ''}
         <p class="fix"><strong>Fix:</strong> ${h(d.fix)}</p></article>`;
@@ -165,10 +197,11 @@ export function renderHtml(a: Analysis, o: HtmlOptions): string {
     .slice(0, 10)
     .map(
       (r) =>
-        `<tr><td>${h(new Date(r.lastTs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</td><td>${h(AGENT_NAMES[r.agent])}</td><td>${h(tail(r.project, 1) || '—')}</td><td class="n">${h(usd(r.costUsd))}</td><td class="n">${h(usd(r.wasteUsd))}</td><td>${h(r.topKind ? (KIND_TITLE[r.topKind] ?? '') : '')}</td></tr>`,
+        `<tr><td>${h(new Date(r.lastTs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</td><td>${h(AGENT_NAMES[r.agent])}</td><td>${h(tail(r.project, 1) || '—')}</td><td class="n">${h(amt(r.costUsd))}</td><td class="n">${h(amt(r.wasteUsd))}</td><td>${h(r.topKind ? (KIND_TITLE[r.topKind] ?? '') : '')}</td></tr>`,
     )
     .join('');
-  const dayRows = a.days.map((d) => `<tr><td>${h(dayLabel(d.day))}</td><td class="n">${h(usd(d.costUsd))}</td><td class="n">${h(usd(d.wasteUsd))}</td></tr>`).join('');
+  const dayRows = a.days.map((d) => `<tr><td>${h(dayLabel(d.day))}</td><td class="n">${h(amt(d.costUsd))}</td><td class="n">${h(amt(d.wasteUsd))}</td></tr>`).join('');
+  const unit = sub ? 'Usage' : 'Spend';
   const range = s.calls ? `${dayLabel(new Date(s.firstTs).toLocaleDateString('en-CA'))} – ${dayLabel(new Date(s.lastTs).toLocaleDateString('en-CA'))}` : '';
 
   return `<!DOCTYPE html>
@@ -212,13 +245,17 @@ footer{margin-top:40px;color:var(--text-secondary);font-size:13px}
 ${compareHtml}
 ${
   a.days.length
-    ? `<h2>Spend per day</h2><div class="legend"><span><i style="background:var(--series-1)"></i>Rest of spend</span><span><i style="background:var(--series-2)"></i>Avoidable waste</span></div>${dailyChart(a.days)}
-<details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Spend</th><th class="n">Avoidable waste</th></tr></thead><tbody>${dayRows}</tbody></table></div></details>`
+    ? `<h2>${unit} per day${sub ? ', as a share of the period' : ''}</h2><div class="legend"><span><i style="background:var(--series-1)"></i>Rest of ${unit.toLowerCase()}</span><span><i style="background:var(--series-2)"></i>Avoidable waste</span></div>${dailyChart(a.days, u)}
+<details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">${unit}</th><th class="n">Avoidable waste</th></tr></thead><tbody>${dayRows}</tbody></table></div></details>`
     : ''
 }
-${shown.length ? `<h2>Where the waste comes from</h2>${causesChart(a.groups)}${cards}` : '<h2>No significant waste found</h2>'}
-${sessions ? `<h2>Sessions with the most waste</h2><div class="scroll"><table><thead><tr><th>Last used</th><th>Agent</th><th>Project</th><th class="n">Spend</th><th class="n">Waste</th><th>Main cause</th></tr></thead><tbody>${sessions}</tbody></table></div>` : ''}
-<footer>Costs are at API list prices; on a subscription they show what drains your usage limits. Made with token-doctor ${h(o.version)} · <code>npx token-doctor --html</code></footer>
+${shown.length ? `<h2>Where the waste comes from</h2>${causesChart(a.groups, u)}${cards}` : '<h2>No significant waste found</h2>'}
+${sessions ? `<h2>Sessions with the most waste</h2><div class="scroll"><table><thead><tr><th>Last used</th><th>Agent</th><th>Project</th><th class="n">${unit}</th><th class="n">Waste</th><th>Main cause</th></tr></thead><tbody>${sessions}</tbody></table></div>` : ''}
+<footer>${
+  sub
+    ? 'You are on a subscription, so nothing here is billed per token. Shares are weighted by API list prices, the closest public guide to how plan limits are used.'
+    : 'Costs are at API list prices; on a subscription they show what drains your usage limits.'
+} Made with token-doctor ${h(o.version)} · <code>npx token-doctor --open</code></footer>
 </main><div id="tip" role="tooltip"></div></div>
 <script>${SCRIPT}</script></body></html>
 `;

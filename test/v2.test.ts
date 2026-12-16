@@ -678,3 +678,62 @@ test('hook: quiet unless both the token and the dollar thresholds are met; uses 
   assert.match(fromClaude.systemMessage, /2 hours.*90k tokens.*\$1\.23/);
   assert.equal(run(0, 0, { context_tokens: 90_000, estimated_cache_write_usd: 1.23 }), undefined, 'no transcript and no expiry flag: nothing to say');
 });
+
+// ---------- subscription mode
+
+import { amount, detectPlan, planOf, share, usd } from '../src/units.ts';
+
+test('amounts read well: dollars with separators, shares with sensible precision', () => {
+  assert.equal(usd(1825.4), '$1,825');
+  assert.equal(usd(86.5), '$86.50');
+  assert.equal(share(0.19), '19%');
+  assert.equal(share(0.042), '4.2%');
+  assert.equal(share(0.0004), '<0.1%');
+  assert.equal(share(0), '0%');
+  assert.equal(amount(50, { plan: 'subscription', totalUsd: 200 }), '25%');
+  assert.equal(amount(50, { plan: 'api', totalUsd: 200 }), '$50.00');
+});
+
+test('the plan is read from each agent\'s login files, by the presence of a field only', () => {
+  const home = tempDir();
+  const env = {};
+  assert.equal(planOf('claude', env, home), undefined);
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'x' } }));
+  assert.equal(planOf('claude', env, home), 'subscription');
+  assert.equal(planOf('claude', { ANTHROPIC_API_KEY: 'k' }, home), 'api');
+  const cfg = tempDir();
+  fs.writeFileSync(path.join(cfg, '.claude.json'), JSON.stringify({ numStartups: 3 }));
+  assert.equal(planOf('claude', { CLAUDE_CONFIG_DIR: cfg }, home), undefined);
+
+  fs.mkdirSync(path.join(home, '.codex'));
+  fs.writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt' }));
+  assert.equal(planOf('codex', env, home), 'subscription');
+  fs.writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ auth_mode: 'apikey' }));
+  assert.equal(planOf('codex', env, home), 'api');
+
+  fs.mkdirSync(path.join(home, '.gemini'));
+  fs.writeFileSync(path.join(home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }));
+  assert.equal(planOf('gemini', env, home), 'subscription');
+  fs.writeFileSync(path.join(home, '.gemini', 'settings.json'), '{not json');
+  assert.equal(planOf('gemini', env, home), undefined);
+
+  // The agent with the most usage decides; unknown means API.
+  assert.equal(detectPlan({ claude: { costUsd: 90 }, codex: { costUsd: 10 } }, env, home), 'subscription');
+  assert.equal(detectPlan({ codex: { costUsd: 90 }, claude: { costUsd: 10 } }, env, home), 'api');
+  assert.equal(detectPlan({}, env, home), 'api');
+});
+
+test('--plan switches the unit, rejects unknown values, and JSON says which plan was used', () => {
+  const dir = path.join(import.meta.dirname, 'fixtures', 'golden', 'claude', 'projects');
+  const args = [CLI, '--dir', dir, '--agent', 'claude', '--since', '2026-12-01'];
+  const sub = spawnSync(process.execPath, [...args, '--plan', 'subscription'], { encoding: 'utf8' });
+  assert.match(sub.stdout, /^Usage .* subscription \(≈ \$/m);
+  assert.match(sub.stdout, /Avoidable usage/);
+  const api = spawnSync(process.execPath, [...args, '--plan', 'api'], { encoding: 'utf8' });
+  assert.match(api.stdout, /^Spend \$.* at API prices/m);
+  const bad = spawnSync(process.execPath, [...args, '--plan', 'pro'], { encoding: 'utf8' });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--plan must be auto, subscription or api/);
+  const json = spawnSync(process.execPath, [...args, '--plan', 'subscription', '--json'], { encoding: 'utf8' });
+  assert.equal(JSON.parse(json.stdout).plan, 'subscription');
+});

@@ -58,6 +58,14 @@ test('golden: HTML report, plain and redacted', () => {
   golden('report-redacted.json', toJson(redact(week)) + '\n');
 });
 
+test('golden: subscription mode, text with comparison and HTML', () => {
+  const units = { plan: 'subscription' as const, totalUsd: 0 };
+  const cur = windowOf(col, day(4), day(8));
+  const c = compare(cur, windowOf(col, day(1), day(4)));
+  golden('subscription.txt', render(cur, { top: 10, details: true, sinceLabel: 'from Dec 4', style: plain, comparison: c, previousLabel: 'Dec 1-3', units, planDetected: true }));
+  golden('subscription.html', renderHtml(cur, { version: 'golden', sinceLabel: 'Dec 4-7', top: 10, comparison: c, units }));
+});
+
 test('golden: CI check', () => {
   const r = check(week, { maxSpendUsd: 1, maxWasteShare: 0.1, maxWasteUsd: 100 });
   const g = renderGithub(r, 'Dec 1-7');

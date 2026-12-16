@@ -7,7 +7,7 @@ Usage trackers tell you how much you spent. `token-doctor` reads the same local 
 ```
 $ npx token-doctor --since 7d --compare
 Token Doctor · Claude Code + Codex · 12 sessions · Dec 8 – Dec 14
-Spend $96.40 API-equivalent · 240.1M tokens · cache hit 96%
+Spend $96.40 at API prices · 240.1M tokens · cache hit 96%
 Claude Code $81.20 · Codex $15.20
 vs the 7d before: spend $88.10 → $96.40 (+9%) · waste 31% → 23% of spend · ≈ $7.71 saved by better habits
 
@@ -28,9 +28,38 @@ Top waste  $21.70 · 23% of spend
 3  Cache rebuilt: tool list changed  $2.80 (was $1.90, +47%)  4× in 3 sessions · 359.0k tokens
    Tools sit at the very start of the request; adding or removing one rewrites the whole conversation.
    Fix: Connect or disconnect MCP servers and plugins before starting a task, not in the middle of one.
+
+Next steps
+  token-doctor fix        apply these fixes to Claude Code (asks before each change)
+  token-doctor --open     the same report with charts, in your browser
+  token-doctor --details  the costliest examples of each cause
 ```
 
 <sub>Example output with illustrative numbers.</sub>
+
+### On a subscription
+
+On Claude Pro or Max, a ChatGPT plan or a Google account, nothing is billed per token, so dollars would mislead. token-doctor notices from your agent's login that you are on a subscription and shows each cause as a **share of your usage**: what it takes out of your plan's limits.
+
+```
+Usage 240.1M tokens · cache hit 96% · subscription (≈ $96 if billed at API prices)
+
+Avoidable usage  23% of your usage went here (≈ $21.70 at API prices)
+
+1  Cache expired while idle  13% of usage (was 20%)  18× in 7 sessions · 1.6M tokens
+```
+
+Shares are weighted by API list prices, the closest public guide to how plan limits are counted. Use `--plan api` or `--plan subscription` to choose yourself.
+
+### Where you see the results
+
+| Where | How |
+|---|---|
+| Terminal | `npx token-doctor`: the ranked causes and fixes, as above |
+| Browser | `npx token-doctor --open`: a page with charts (usage per day, waste by cause, worst sessions) that works on a phone and in dark mode; `--redact` hides names for sharing |
+| Inside Claude Code | after `token-doctor fix`, the hook warns in the session itself when a message is about to re-send an expired cache |
+| CI | `token-doctor check` fails a job over a budget and writes a GitHub job summary |
+| Scripts | `--json` for everything, machine-readable |
 
 Everything runs locally. Nothing is sent anywhere.
 
@@ -39,7 +68,7 @@ Everything runs locally. Nothing is sent anywhere.
 ```
 npx token-doctor                      # what went wrong in the last 30 days
 npx token-doctor --since 7d --compare # this week against last week
-npx token-doctor --html --open        # a page with charts, to read or share
+npx token-doctor --open               # the same report with charts, in your browser
 npx token-doctor fix                  # apply the fixes to your Claude Code setup
 ```
 
@@ -58,7 +87,9 @@ Ranks the causes of waste by cost, with a fix for each.
 | `--project <text>` | only sessions whose project path contains the text |
 | `--compare` | compare with the period of the same length before: spend, waste share, each cause, and what better habits saved |
 | `--details` | the costliest examples of each cause, with time and project |
-| `--html [--out file] [--open]` | a self-contained HTML report: daily spend with waste, waste by cause, fixes, worst sessions; light and dark |
+| `--open` | write the HTML report and open it in your browser |
+| `--html [--out file]` | write a self-contained HTML report without opening it: daily spend with waste, waste by cause, fixes, worst sessions; light and dark |
+| `--plan auto` | `subscription` shows shares of your usage, `api` shows dollars; `auto` (default) reads which from your agent's login |
 | `--redact` | hide project, file and command names, for screenshots and sharing |
 | `--json` | everything, machine-readable |
 | `--top 5`, `--min-output 2000` | how many causes to show; tokens at which a tool result counts as large |
@@ -132,7 +163,7 @@ FAIL  Waste share in the last 7d: 23.4% (limit 20.0%)
 
 - Claude Code writes one log line per content block and repeats the usage on each, and resumed sessions copy earlier history into a new file, sometimes with the usage zeroed. Calls are counted once by message id (response id for Codex), across all files, using the copy with the full usage.
 - Prices are first-party API list prices from Anthropic, OpenAI and Google (standard tier, read December 2026), including OpenAI's long-context rate above 272K tokens, Gemini's above 200K, and dated price changes. Anthropic cache writes cost 1.25× (5 minutes) or 2× (1 hour) the input price, and fast mode doubles every rate. Models without a known price are listed as unpriced, not guessed.
-- On a subscription the dollars aren't billed. They show relative weight: what drains your usage limits fastest.
+- On a subscription nothing is billed per token, so the report shows shares of usage instead (see [On a subscription](#on-a-subscription)). To tell, it checks only whether a login field is present (Claude Code's `oauthAccount`, Codex's `auth_mode`, Gemini CLI's auth type), never a token or account detail, and an API key in the environment means API.
 - Checked against Claude Code's own per-session cost records, session totals come out 1–8% lower, most likely because background requests such as compaction summaries never appear in the transcript.
 - `--compare` judges habits by **waste as a share of spend**, so a quieter week isn't mistaken for a better one. "Saved" is what this period would have cost at the previous period's waste share, minus what it did cost.
 

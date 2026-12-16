@@ -1,6 +1,9 @@
 import type { Analysis, Group } from './analyze.ts';
 import { change, type Comparison } from './compare.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
+import { API, amount, share, usd, type Units } from './units.ts';
+
+export { usd };
 
 export interface Style {
   bold: (s: string) => string;
@@ -14,7 +17,6 @@ const ansi = (code: string) => (s: string) => `\x1b[${code}m${s}\x1b[0m`;
 export const color: Style = { bold: ansi('1'), dim: ansi('2'), yellow: ansi('33'), green: ansi('32'), red: ansi('31') };
 export const plain: Style = { bold: (s) => s, dim: (s) => s, yellow: (s) => s, green: (s) => s, red: (s) => s };
 
-export const usd = (n: number): string => (n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`);
 export function tokens(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
@@ -30,7 +32,10 @@ export const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u00
 export const tail = (p: string, n: number): string => p.split(/[\\/]/).slice(-n).join('/');
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
 const pct = (n: number): string => `${Math.round(n * 100)}%`;
-const day = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const day = (ms: number): string => new Date(ms).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+/** "Dec 8, 11:21". */
+export const when = (ms: number): string =>
+  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 const REASON: Record<string, { title: string; why: string; fix: string }> = {
   system_changed: {
@@ -82,7 +87,7 @@ export function describe(g: Group): { title: string; why: string; fix: string } 
     case 'large_output':
       return {
         title: 'Large tool output carried forward',
-        why: 'Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.',
+        why: 'Big command or tool results stay in the context and are paid for again on every later turn. The amount shown is for the part above the size limit.',
         fix: 'Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.',
       };
     case 'repeated_read':
@@ -95,7 +100,7 @@ export function describe(g: Group): { title: string; why: string; fix: string } 
 }
 
 /** Biggest contributors inside a group: commands for large output, files for repeated reads. */
-function topContributors(g: Group, n: number): string[] {
+function topContributors(g: Group, n: number, u: Units): string[] {
   if (g.kind !== 'large_output' && g.kind !== 'repeated_read') return [];
   const by = new Map<string, { cost: number; count: number; tokens: number }>();
   for (const f of g.findings) {
@@ -111,8 +116,8 @@ function topContributors(g: Group, n: number): string[] {
     .slice(0, n)
     .map(([key, e]) =>
       g.kind === 'repeated_read'
-        ? `${key}: ${e.count} extra read${e.count === 1 ? '' : 's'} · ${tokens(e.tokens)} tokens · ${usd(e.cost)}`
-        : `${key} ×${e.count} · ${tokens(e.tokens)} tokens · ${usd(e.cost)}`,
+        ? `${key}: ${e.count} extra read${e.count === 1 ? '' : 's'} · ${tokens(e.tokens)} tokens · ${amount(e.cost, u)}`
+        : `${key} ×${e.count} · ${tokens(e.tokens)} tokens · ${amount(e.cost, u)}`,
     );
 }
 
@@ -127,6 +132,10 @@ export interface RenderOptions {
   previousLabel?: string;
   /** The agents searched, for the empty-result message ("Claude Code or Codex"). */
   searched?: string;
+  /** Dollars (API) or shares of usage (subscription); API when left out. */
+  units?: Units;
+  /** Whether the plan was detected rather than given with --plan, for the footer. */
+  planDetected?: boolean;
 }
 
 export function render(a: Analysis, o: RenderOptions): string {
@@ -136,22 +145,30 @@ export function render(a: Analysis, o: RenderOptions): string {
   if (!s.calls) {
     return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}.\nTry --since 90d, or --dir, --codex-dir or --gemini-dir if your logs are elsewhere.\n`;
   }
+  const u: Units = { ...(o.units ?? API), totalUsd: s.costUsd };
+  const sub = u.plan === 'subscription';
+  const money = (n: number) => amount(n, u);
   const totalIn = s.inputTokens + s.cacheReadTokens + s.cacheWriteTokens;
   const hit = totalIn ? s.cacheReadTokens / totalIn : 0;
   const agents = Object.keys(s.agents) as Agent[];
+  const hitText = `cache hit ${(hit < 0.8 ? S.red : S.green)(pct(hit))}`;
   L.push(S.bold('Token Doctor') + S.dim(` · ${agents.map((k) => AGENT_NAMES[k]).join(' + ') || 'no agent'} · ${plural(s.sessions, 'session')} · ${day(s.firstTs)} – ${day(s.lastTs)}`));
   L.push(
-    `Spend ${S.bold(usd(s.costUsd))} ${S.dim('API-equivalent')} · ${tokens(totalIn + s.outputTokens)} tokens · cache hit ${(hit < 0.8 ? S.red : S.green)(pct(hit))}`,
+    sub
+      ? `Usage ${S.bold(tokens(totalIn + s.outputTokens) + ' tokens')} · ${hitText} · ${S.dim(`subscription (≈ ${usd(s.costUsd)} if billed at API prices)`)}`
+      : `Spend ${S.bold(usd(s.costUsd))} ${S.dim('at API prices')} · ${tokens(totalIn + s.outputTokens)} tokens · ${hitText}`,
   );
-  if (agents.length > 1) L.push(S.dim(agents.map((k) => `${AGENT_NAMES[k]} ${usd(s.agents[k]!.costUsd)}`).join(' · ')));
+  if (agents.length > 1) L.push(S.dim(agents.map((k) => `${AGENT_NAMES[k]} ${money(s.agents[k]!.costUsd)}`).join(' · ')));
   if (a.unreadable) L.push(S.dim(`(${plural(a.unreadable, 'log file')} could not be read and ${a.unreadable === 1 ? 'was' : 'were'} skipped)`));
   if (a.skipped) L.push(S.dim(`(${a.skipped} compressed Codex logs skipped: reading them needs Node 22.15 or newer)`));
   const c = o.comparison;
+  const of = sub ? 'of usage' : 'of spend';
   if (c) {
-    const saved = c.savedUsd >= 0.005 ? S.green(`≈ ${usd(c.savedUsd)} saved by better habits`) : c.savedUsd <= -0.005 ? S.red(`≈ ${usd(-c.savedUsd)} lost to worse habits`) : 'no change in habits';
-    L.push(
-      `vs ${o.previousLabel ?? 'the period before'}: spend ${usd(c.previousSpendUsd)} → ${usd(c.spendUsd)} (${change(c.spendUsd, c.previousSpendUsd)}) · waste ${pct(c.previousWasteShare)} → ${pct(c.wasteShare)} of spend · ${saved}`,
-    );
+    const gain = sub ? `${share(s.costUsd ? Math.abs(c.savedUsd) / s.costUsd : 0)} of usage` : usd(Math.abs(c.savedUsd));
+    const tiny = sub ? Math.abs(c.savedUsd) < 0.001 * s.costUsd : Math.abs(c.savedUsd) < 0.005;
+    const saved = tiny ? 'no change in habits' : c.savedUsd > 0 ? S.green(`≈ ${gain} saved by better habits`) : S.red(`≈ ${gain} lost to worse habits`);
+    const total = sub ? `usage ${change(c.spendUsd, c.previousSpendUsd)}` : `spend ${usd(c.previousSpendUsd)} → ${usd(c.spendUsd)} (${change(c.spendUsd, c.previousSpendUsd)})`;
+    L.push(`vs ${o.previousLabel ?? 'the period before'}: ${total} · waste ${pct(c.previousWasteShare)} → ${pct(c.wasteShare)} ${of} · ${saved}`);
   }
   if (s.unpricedCalls) L.push(S.dim(`(${s.unpricedCalls} calls on unpriced models not counted: ${clean(s.unpricedModels.join(', '))})`));
   L.push('');
@@ -162,32 +179,51 @@ export function render(a: Analysis, o: RenderOptions): string {
     return L.join('\n') + '\n';
   }
   const wasteTotal = shown.reduce((t, g) => t + g.costUsd, 0);
-  L.push(S.yellow(S.bold('Top waste')) + S.dim(`  ${usd(wasteTotal)} · ${pct(s.costUsd ? wasteTotal / s.costUsd : 0)} of spend`));
+  const wasteShare = pct(s.costUsd ? wasteTotal / s.costUsd : 0);
+  L.push(
+    sub
+      ? S.yellow(S.bold('Avoidable usage')) + `  ${S.bold(wasteShare)} of your usage went here` + S.dim(` (≈ ${usd(wasteTotal)} at API prices)`)
+      : S.yellow(S.bold('Top waste')) + S.dim(`  ${usd(wasteTotal)} · ${wasteShare} of spend`),
+  );
   shown.forEach((g, i) => {
     const d = describe(g);
     const sess = `${g.count}× in ${plural(g.sessions, 'session')}`;
     L.push('');
     const before = c?.causes.find((x) => x.key === `${g.kind}|${g.group}`);
-    const was = c ? S.dim(` (was ${usd(before?.previousUsd ?? 0)}, ${change(g.costUsd, before?.previousUsd ?? 0)})`) : '';
-    L.push(`${S.bold(String(i + 1))}  ${S.bold(d.title)}  ${S.yellow(usd(g.costUsd))}${was}  ${S.dim(sess + ' · ' + tokens(g.tokens) + ' tokens')}`);
+    // On a subscription the earlier share is of the earlier period's usage.
+    const prevUsd = before?.previousUsd ?? 0;
+    const prevText = sub ? share(c?.previousSpendUsd ? prevUsd / c.previousSpendUsd : 0) : usd(prevUsd);
+    const was = c ? S.dim(sub ? ` (was ${prevText})` : ` (was ${prevText}, ${change(g.costUsd, prevUsd)})`) : '';
+    L.push(`${S.bold(String(i + 1))}  ${S.bold(d.title)}  ${S.yellow(money(g.costUsd) + (sub ? ' of usage' : ''))}${was}  ${S.dim(sess + ' · ' + tokens(g.tokens) + ' tokens')}`);
     L.push(`   ${d.why}`);
-    for (const c of topContributors(g, 3)) L.push(S.dim(`   · ${c}`));
+    for (const c of topContributors(g, 3, u)) L.push(S.dim(`   · ${c}`));
     L.push(`   ${S.green('Fix:')} ${d.fix}`);
     if (o.details) {
       for (const f of g.findings.slice(0, 5)) {
-        L.push(S.dim(`   - ${new Date(f.ts).toLocaleString()} · ${clean(tail(f.project, 1))} · ${clean(f.detail)} · ${usd(f.costUsd)}`));
+        L.push(S.dim(`   - ${when(f.ts)} · ${clean(tail(f.project, 1))} · ${clean(f.detail)} · ${money(f.costUsd)}`));
       }
     }
   });
   L.push('');
-  L.push(S.dim('Costs are at API list prices; on a subscription they show what drains your usage limits.'));
-  if (!o.details) L.push(S.dim('Run with --details for examples, or --json for machine-readable output.'));
+  L.push(
+    S.dim(
+      sub
+        ? `Shares are weighted by API list prices, the closest public guide to how plan limits are used.${o.planDetected ? ' Subscription detected from your login; --plan api shows dollars.' : ''}`
+        : `Costs are at API list prices.${o.planDetected ? ' On a Claude, ChatGPT or Google subscription, --plan subscription shows shares of your usage instead.' : ''}`,
+    ),
+  );
+  L.push('');
+  L.push(S.bold('Next steps'));
+  if (agents.includes('claude')) L.push(`  ${S.green('token-doctor fix')}        apply these fixes to Claude Code (asks before each change)`);
+  L.push(`  ${S.green('token-doctor --open')}     the same report with charts, in your browser`);
+  if (!o.details) L.push(`  ${S.green('token-doctor --details')}  the costliest examples of each cause`);
   return L.join('\n') + '\n';
 }
 
-export function toJson(a: Analysis, comparison?: Comparison): string {
+export function toJson(a: Analysis, comparison?: Comparison, plan: Units['plan'] = 'api'): string {
   return JSON.stringify(
     {
+      plan,
       summary: a.summary,
       days: a.days,
       sessions: a.sessions.slice(0, 50),

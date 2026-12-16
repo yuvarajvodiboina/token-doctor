@@ -14,6 +14,7 @@ import { redact } from './redact.ts';
 import { color, plain, render, toJson } from './report.ts';
 import { parseSince } from './since.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
+import { PLANS, detectPlan, type Plan, type Units } from './units.ts';
 
 // Same relative path from src/ and dist/.
 const VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -45,9 +46,11 @@ report:
   --top <n>             how many causes to show (default 5)
   --details             show the costliest examples of each cause
   --compare             compare with the period of the same length before
-  --html                write a shareable HTML report (see --out, --open)
+  --plan <p>            auto (default), subscription or api: on a subscription, amounts are
+                        shown as shares of your usage instead of dollars
+  --open                write the HTML report and open it in your browser
+  --html                write a shareable HTML report without opening it
   --out <file>          where to write it (default token-doctor-report.html)
-  --open                open the HTML report when it is written
   --redact              hide project, file and command names, for sharing
   --json                print machine-readable JSON
 
@@ -92,6 +95,7 @@ const COMMANDS = {
     open: { type: 'boolean', default: false },
     redact: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
+    plan: { type: 'string', default: 'auto' },
     version: { type: 'boolean', short: 'v', default: false },
   },
   fix: {
@@ -183,6 +187,8 @@ async function report(values: Record<string, any>): Promise<number> {
   }
   const top = Number(values.top);
   if (!Number.isInteger(top) || top < 1) throw new Error('--top must be a whole number of 1 or more.');
+  const planArg = String(values.plan).trim().toLowerCase();
+  if (planArg !== 'auto' && !(PLANS as string[]).includes(planArg)) throw new Error(`--plan must be auto, subscription or api, not "${values.plan}".`);
   const opt = readOptions(values, '30d');
   const span = Date.now() - opt.sinceMs;
   // One pass over the logs covers both periods when comparing.
@@ -195,15 +201,18 @@ async function report(values: Record<string, any>): Promise<number> {
   }
   const comparison = prev ? compare(a, prev) : undefined;
   const previousLabel = relative(opt.since) ? `the ${opt.since.trim()} before` : 'the period before';
+  const planDetected = planArg === 'auto';
+  const plan: Plan = planDetected ? detectPlan(a.summary.agents) : (planArg as Plan);
+  const units: Units = { plan, totalUsd: a.summary.costUsd };
 
   if (values.json) {
-    process.stdout.write(toJson(a, comparison) + '\n');
+    process.stdout.write(toJson(a, comparison, plan) + '\n');
     return 0;
   }
-  if (values.html) {
+  if (values.html || values.open) {
     const out = path.resolve(values.out ?? 'token-doctor-report.html');
     try {
-      fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top }));
+      fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top, units }));
     } catch (e: any) {
       throw new Error(`Can't write ${out}: ${e?.code === 'ENOENT' ? 'that folder does not exist' : e?.code === 'EACCES' ? 'permission denied' : e?.message}.`);
     }
@@ -221,6 +230,8 @@ async function report(values: Record<string, any>): Promise<number> {
       searched: orList((opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x])) + (values.project ? ` (project matching "${values.project}")` : ''),
       comparison,
       previousLabel,
+      units,
+      planDetected,
     }),
   );
   return 0;

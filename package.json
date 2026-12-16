@@ -1,6 +1,6 @@
 {
   "name": "token-doctor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Find out why your AI coding agent burns tokens, and what to change. Reads local Claude Code, Codex and Gemini CLI logs; nothing leaves your machine.",
   "license": "MIT",
   "repository": {

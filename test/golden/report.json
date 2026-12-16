@@ -1,4 +1,5 @@
 {
+  "plan": "api",
   "summary": {
     "sessions": 5,
     "chains": 6,
@@ -220,7 +221,7 @@
     },
     {
       "title": "Large tool output carried forward",
-      "why": "Big command or tool results stay in the context and are paid for again on every later turn. The cost shown is for the part above the size limit.",
+      "why": "Big command or tool results stay in the context and are paid for again on every later turn. The amount shown is for the part above the size limit.",
       "fix": "Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.",
       "kind": "large_output",
       "group": "",
