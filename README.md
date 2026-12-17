@@ -2,6 +2,14 @@
 
 Find out **why** your AI coding agent burns tokens, and what to change.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuvarajvodiboina/token-doctor/main/docs/report-dark.png">
+    <img alt="token-doctor's browser report: spend per day with the avoidable part, waste by cause, and the fix for each" src="https://raw.githubusercontent.com/yuvarajvodiboina/token-doctor/main/docs/report-light.png" width="760">
+  </picture>
+  <br><sub>The browser report (<code>npx token-doctor --open</code>), on made-up demo logs.</sub>
+</p>
+
 Usage trackers tell you how much you spent. `token-doctor` reads the same local logs of **Claude Code, Codex and Gemini CLI** and points at the causes: the turn where the prompt cache broke, the test log carried through 40 turns, the pause that made the next turn re-send everything. It ranks each cause by cost and gives the fix, and it can warn you before the expensive turn happens.
 
 ```
@@ -178,6 +186,8 @@ node src/cli.ts --since 7d
 ```
 
 `test/golden.test.ts` runs fixed logs for all three agents (`test/fixtures/golden`) through every output and compares the result with the files in `test/golden/`. After a change that is meant to alter the output, check the numbers, then refresh them with `UPDATE_GOLDEN=1 npm test`.
+
+The README screenshots come from made-up logs: `node test/demo-make.ts <dir>` writes a week of them, and its header shows the command that renders the report.
 
 ## Roadmap
 
