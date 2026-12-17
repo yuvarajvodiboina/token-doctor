@@ -772,7 +772,7 @@ test('fix --only applies just the chosen changes without asking, and rejects num
   const run = (...a: string[]) => spawnSync(process.execPath, [CLI, 'fix', '--dir', tempDir(), ...a], { env, encoding: 'utf8' });
   const bad = run('--only', '1,x');
   assert.notEqual(bad.status, 0);
-  assert.match(bad.stderr, /--only takes change numbers/);
+  assert.match(bad.stderr, /--only takes numbers or names/);
   const missing = run('--only', '7');
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /There is no change 7/);
@@ -804,4 +804,53 @@ test('plugin files agree with the package: version, hook command and pre-approve
     const prefix = allowed.replace(/\*$/, '');
     assert.ok(injected.startsWith(prefix), `${name}: the injected command must be pre-approved`);
   }
+});
+
+test('with the plugin on, fix offers to remove an older settings hook, which would keep the plugin quiet', async () => {
+  const a = await emptyAnalysis();
+  const before: fix.Files = {
+    settings: {
+      enabledPlugins: { [fix.PLUGIN_ID]: true },
+      hooks: { ...fix.hookEntries('npx -y token-doctor@0.2.0 hook', false), Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] },
+    },
+    claudeMd: '',
+  };
+  const changes = fix.plan(a, before, 'npx -y token-doctor@0.4.0 hook', false);
+  assert.deepEqual(changes.map((c) => c.id), ['hook_remove']);
+  assert.match(changes[0]!.why, /token-doctor@0\.2\.0/);
+  assert.ok(!changes[0]!.preview.includes('say done'), 'the preview shows only what goes');
+  const after = fix.apply(changes, before, 'npx -y token-doctor@0.4.0 hook', false, a);
+  assert.ok(!fix.hasHook(after.settings));
+  assert.equal(after.settings.hooks.Stop.length, 1, 'other hooks stay');
+  assert.deepEqual(fix.plan(a, after, 'npx -y token-doctor@0.4.0 hook', false), []);
+});
+
+test('fix --only takes names, lists them in a dry run, and is refused with --uninstall', () => {
+  const home = tempDir();
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
+  const run = (...a: string[]) => spawnSync(process.execPath, [CLI, 'fix', '--dir', tempDir(), ...a], { env, encoding: 'utf8' });
+  assert.match(run('--dry-run').stdout, /--only <numbers or names> \(names: 1 hook\)/);
+  assert.match(run('--only', 'claude_md').stderr, /There is no change claude_md in the list/);
+  const un = run('--uninstall', '--only', '1');
+  assert.notEqual(un.status, 0);
+  assert.match(un.stderr, /--uninstall removes everything/);
+  assert.equal(run('--only', 'hook').status, 0);
+  assert.ok(fix.hasHook(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'))));
+});
+
+test('report --read-only refuses every option that writes a file; --temp writes to the temp folder', () => {
+  const tmp = tempDir();
+  const run = (...a: string[]) =>
+    spawnSync(process.execPath, [CLI, '--agent', 'claude', '--dir', tempDir(), ...a], { encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, PATH: '' } });
+  for (const bad of [['--html'], ['--open'], ['--temp'], ['--out', path.join(tmp, 'x.html')]]) {
+    const r = run('--read-only', ...bad);
+    assert.notEqual(r.status, 0, bad.join(' '));
+    assert.match(r.stderr, /read-only/);
+  }
+  assert.equal(fs.readdirSync(tmp).length, 0, 'nothing written');
+  assert.equal(run('--read-only').status, 0);
+  const t = run('--temp');
+  assert.equal(t.status, 0, t.stderr);
+  assert.ok(fs.existsSync(path.join(tmp, 'token-doctor-report.html')));
+  assert.match(run('--temp', '--out', 'x.html').stderr, /--out or --temp, not both/);
 });

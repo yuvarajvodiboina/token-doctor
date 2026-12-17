@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
@@ -51,6 +52,8 @@ report:
   --open                write the HTML report and open it in your browser
   --html                write a shareable HTML report without opening it
   --out <file>          where to write it (default token-doctor-report.html)
+  --temp                write it to your temp folder instead
+  --read-only           refuse the options above that write a file (the Claude Code plugin uses this)
   --redact              hide project, file and command names, for sharing
   --json                print machine-readable JSON
 
@@ -94,6 +97,8 @@ const COMMANDS = {
     html: { type: 'boolean', default: false },
     out: { type: 'string' },
     open: { type: 'boolean', default: false },
+    temp: { type: 'boolean', default: false },
+    'read-only': { type: 'boolean', default: false },
     redact: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     plan: { type: 'string', default: 'auto' },
@@ -184,6 +189,9 @@ function openFile(file: string): void {
 }
 
 async function report(values: Record<string, any>): Promise<number> {
+  if (values['read-only'] && (values.html || values.open || values.temp || values.out !== undefined)) {
+    throw new Error('This report is read-only, so it writes no file: --html, --open, --temp and --out are off. In Claude Code, /token-doctor:open opens the report in the browser.');
+  }
   if (values.version) {
     process.stdout.write(`${VERSION}\n`);
     return 0;
@@ -212,8 +220,9 @@ async function report(values: Record<string, any>): Promise<number> {
     process.stdout.write(toJson(a, comparison, plan) + '\n');
     return 0;
   }
-  if (values.html || values.open) {
-    const out = path.resolve(values.out ?? 'token-doctor-report.html');
+  if (values.html || values.open || values.temp) {
+    if (values.temp && values.out !== undefined) throw new Error('Use --out or --temp, not both.');
+    const out = values.temp ? path.join(os.tmpdir(), 'token-doctor-report.html') : path.resolve(values.out ?? 'token-doctor-report.html');
     try {
       fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top, units }));
     } catch (e: any) {
@@ -240,11 +249,14 @@ async function report(values: Record<string, any>): Promise<number> {
   return 0;
 }
 
-/** "1,3" or "1 3" to a set of change numbers. */
-function parseOnly(v: string): Set<number> {
+/** "1,3", "1 3" or "hook,claude_md": the changes to apply, by number in the list or by name. */
+function parseOnly(v: string): Set<number | string> {
   const parts = v.split(/[\s,]+/).filter(Boolean);
-  if (!parts.length || parts.some((x) => !/^[1-9]\d*$/.test(x))) throw new Error(`--only takes change numbers from the list, like --only 1,3 (got "${v}").`);
-  return new Set(parts.map(Number));
+  const ok = (x: string) => /^[1-9]\d*$/.test(x) || (fix.CHANGE_IDS as readonly string[]).includes(x);
+  if (!parts.length || !parts.every(ok)) {
+    throw new Error(`--only takes numbers or names from the list, like --only 1,3 or --only ${fix.CHANGE_IDS.join(',')} (got "${v}").`);
+  }
+  return new Set(parts.map((x) => (/^\d+$/.test(x) ? Number(x) : x)));
 }
 
 async function ask(rl: readline.Interface | undefined, q: string): Promise<boolean> {
@@ -257,6 +269,7 @@ async function runFix(values: Record<string, any>): Promise<number> {
   const home = fix.claudeHome();
   const before = fix.readFiles(home);
   const only = values.only === undefined ? undefined : parseOnly(values.only);
+  if (only && values.uninstall) throw new Error('--only picks changes to apply; fix --uninstall removes everything token-doctor added.');
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !values.yes && !values['dry-run'] && !only;
   if (!interactive && !values.yes && !values['dry-run'] && !only) {
     throw new Error('fix changes your Claude Code settings: run it in a terminal to choose changes, or pass --yes (or --dry-run to preview).');
@@ -296,16 +309,17 @@ async function runFix(values: Record<string, any>): Promise<number> {
     const chosen: fix.Change[] = [];
     for (const [i, c] of changes.entries()) {
       const where = path.join(home, c.file === 'settings' ? 'settings.json' : 'CLAUDE.md');
-      process.stdout.write(`\n${i + 1}. ${c.title}\n   ${c.why}\n   Adds to ${where}:\n${c.preview.replace(/^/gm, '     ')}\n`);
+      process.stdout.write(`\n${i + 1}. ${c.title}\n   ${c.why}\n   ${c.id === 'hook_remove' ? 'Removes from' : 'Adds to'} ${where}:\n${c.preview.replace(/^/gm, '     ')}\n`);
       if (c.id === 'hook' && cmd.startsWith('npx')) process.stdout.write('   Tip: npm install -g token-doctor makes the hook start faster.\n');
       if (only) {
-        if (!values['dry-run'] && only.has(i + 1)) chosen.push(c);
+        if (!values['dry-run'] && (only.has(i + 1) || only.has(c.id))) chosen.push(c);
       } else if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
     }
-    const missing = only ? [...only].filter((n) => n > changes.length) : [];
-    if (missing.length) throw new Error(`There is no change ${missing.join(', ')}: the list has ${changes.length}. Run fix --dry-run to see it.`);
+    const missing = only ? [...only].filter((n) => (typeof n === 'number' ? n > changes.length : !changes.some((c) => c.id === n))) : [];
+    if (missing.length) throw new Error(`There is no change ${missing.join(', ')} in the list. Run fix --dry-run to see it.`);
     if (values['dry-run']) {
       process.stdout.write('\nDry run: nothing was changed.\n');
+      process.stdout.write(`To apply some: token-doctor fix --only <numbers or names> (names: ${changes.map((c, i) => `${i + 1} ${c.id}`).join(', ')}).\n`);
       return 0;
     }
     if (!chosen.length) {

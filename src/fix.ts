@@ -11,8 +11,11 @@ const MARK_END = '<!-- token-doctor:end -->';
 /** Output limits `fix` may set; removed by --uninstall only while they still hold these values. */
 export const LIMITS = { BASH_MAX_OUTPUT_LENGTH: '15000', MAX_MCP_OUTPUT_TOKENS: '10000' } as const;
 
+export const CHANGE_IDS = ['hook', 'hook_remove', 'bash_limit', 'mcp_limit', 'claude_md'] as const;
+export type ChangeId = (typeof CHANGE_IDS)[number];
+
 export interface Change {
-  id: 'hook' | 'bash_limit' | 'mcp_limit' | 'claude_md';
+  id: ChangeId;
   title: string;
   why: string;
   /** What will be written, for the preview. */
@@ -147,7 +150,16 @@ export function plan(a: Analysis, files: Files, hookCommand: string, block: bool
   const want = ourHooks({ hooks: hookEntries(hookCommand, block) });
   const have = ourHooks(files.settings);
   if (pluginEnabled(files.settings)) {
-    // The plugin's hook already warns; a second one would repeat every warning.
+    // The plugin brings its own hook, which stays quiet while one is in settings: offer to remove that one.
+    if (have.length) {
+      changes.push({
+        id: 'hook_remove',
+        file: 'settings',
+        title: 'Remove the token-doctor hook from your settings: the plugin has its own',
+        why: `While this hook (${[...new Set(have.map((l) => l.slice(l.indexOf(' ') + 1)))].join(', ')}) is installed, the plugin's hook stays quiet and this one warns instead, at its own version.`,
+        preview: JSON.stringify({ hooks: Object.fromEntries(Object.entries(files.settings.hooks).filter(([, g]) => Array.isArray(g) && g.some((x: any) => Array.isArray(x?.hooks) && x.hooks.some(isOurHook)))) }, null, 2),
+      });
+    }
   } else if (have.length && have.join('\n') !== want.join('\n')) {
     changes.push({
       id: 'hook',
@@ -206,6 +218,7 @@ export function apply(changes: Change[], files: Files, hookCommand: string, bloc
   let claudeMd = files.claudeMd;
   for (const c of changes) {
     if (c.id === 'hook') settings = addHooks(removeHooks(settings), hookCommand, block);
+    if (c.id === 'hook_remove') settings = removeHooks(settings);
     if (c.id === 'bash_limit') settings.env = { ...(settings.env ?? {}), BASH_MAX_OUTPUT_LENGTH: LIMITS.BASH_MAX_OUTPUT_LENGTH };
     if (c.id === 'mcp_limit') settings.env = { ...(settings.env ?? {}), MAX_MCP_OUTPUT_TOKENS: LIMITS.MAX_MCP_OUTPUT_TOKENS };
     if (c.id === 'claude_md') claudeMd = withBlock(claudeMd, claudeMdBlock(tipsFor(a)));

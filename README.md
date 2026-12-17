@@ -97,7 +97,7 @@ To use it without leaving Claude Code, add the plugin. In a Claude Code session:
 | `/token-doctor:open` | opens the report with charts in your browser |
 | `/token-doctor:fix` | lists the fixes for your setup, asks which to apply, and applies only those |
 
-The plugin includes the live warning hook, so you don't need `token-doctor fix` for it. If `fix` installed the hook earlier, the plugin's copy stays quiet so warnings never show twice. The plugin still needs Node 22.18 or later; without Node, its hook does nothing.
+The plugin includes the live warning hook, so you don't need `token-doctor fix` for it. If `fix` installed the hook earlier, the plugin's copy stays quiet so warnings never show twice, and `/token-doctor:fix` offers to remove the older one so the plugin's current version does the warning. The plugin still needs Node 22.18 or later; without Node, its hook does nothing.
 
 ## Commands
 
@@ -114,6 +114,8 @@ Ranks the causes of waste by cost, with a fix for each.
 | `--details` | the costliest examples of each cause, with time and project |
 | `--open` | write the HTML report and open it in your browser |
 | `--html [--out file]` | write a self-contained HTML report without opening it: daily spend with waste, waste by cause, fixes, worst sessions; light and dark |
+| `--temp` | write the HTML report to your temp folder instead of the current one |
+| `--read-only` | refuse every option that writes a file (the Claude Code plugin runs the report this way) |
 | `--plan auto` | `subscription` shows shares of your usage, `api` shows dollars; `auto` (default) reads which from your agent's login |
 | `--redact` | hide project, file and command names, for screenshots and sharing |
 | `--json` | everything, machine-readable |
@@ -128,7 +130,7 @@ Looks at your last 30 days of Claude Code use and offers changes to your user-le
 2. **Output limits**, if large output cost you money: `BASH_MAX_OUTPUT_LENGTH=15000` and `MAX_MCP_OUTPUT_TOKENS=10000` in the settings' `env`.
 3. **Token-hygiene instructions** in `~/.claude/CLAUDE.md`, picked from what it found, between markers so the rest of the file is untouched.
 
-Every changed file is backed up first (`settings.json.token-doctor-backup-…`) and written atomically, through symlinks and with its permissions kept. A settings file that isn't valid JSON, or whose `hooks` or `env` it would have to overwrite, is never touched. Running `fix` after an upgrade offers to update the installed hook. `--dry-run` previews, `--yes` applies without asking, `--only 1,3` applies just those numbered changes, `--block` installs the hook in blocking mode, and `fix --uninstall` removes everything it added (output limits only if you haven't changed them since).
+Every changed file is backed up first (`settings.json.token-doctor-backup-…`) and written atomically, through symlinks and with its permissions kept. A settings file that isn't valid JSON, or whose `hooks` or `env` it would have to overwrite, is never touched. Running `fix` after an upgrade offers to update the installed hook. `--dry-run` previews, `--yes` applies without asking, `--only 1,3` (or names such as `--only hook,claude_md`, listed at the end of a dry run) applies just those changes, `--block` installs the hook in blocking mode, and `fix --uninstall` removes everything it added (output limits only if you haven't changed them since).
 
 ### `token-doctor hook`
 
