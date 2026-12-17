@@ -65,7 +65,7 @@ Shares are weighted by API list prices, the closest public guide to how plan lim
 |---|---|
 | Terminal | `npx token-doctor`: the ranked causes and fixes, as above |
 | Browser | `npx token-doctor --open`: a page with charts (usage per day, waste by cause, worst sessions) that works on a phone and in dark mode; `--redact` hides names for sharing |
-| Inside Claude Code | after `token-doctor fix`, the hook warns in the session itself when a message is about to re-send an expired cache |
+| Inside Claude Code | with the [plugin](#claude-code-plugin), `/token-doctor:report` explains the report in the chat; the plugin (or `token-doctor fix`) also warns in the session when a message is about to re-send an expired cache |
 | CI | `token-doctor check` fails a job over a budget and writes a GitHub job summary |
 | Scripts | `--json` for everything, machine-readable |
 
@@ -81,6 +81,23 @@ npx token-doctor fix                  # apply the fixes to your Claude Code setu
 ```
 
 Requires Node 22.18 or later. `npm install -g token-doctor` makes it, and the hook below, start faster.
+
+## Claude Code plugin
+
+To use it without leaving Claude Code, add the plugin. In a Claude Code session:
+
+```
+/plugin marketplace add yuvarajvodiboina/token-doctor
+/plugin install token-doctor@token-doctor
+```
+
+| Command | What it does |
+|---|---|
+| `/token-doctor:report` | runs the report and explains it in the chat: how much was avoidable, the top causes and the one change that helps most for each. Takes the report's options, like `/token-doctor:report --since 7d`. Claude also uses it when you ask why you hit your usage limit |
+| `/token-doctor:open` | opens the report with charts in your browser |
+| `/token-doctor:fix` | lists the fixes for your setup, asks which to apply, and applies only those |
+
+The plugin includes the live warning hook, so you don't need `token-doctor fix` for it. If `fix` installed the hook earlier, the plugin's copy stays quiet so warnings never show twice. The plugin still needs Node 22.18 or later; without Node, its hook does nothing.
 
 ## Commands
 
@@ -111,7 +128,7 @@ Looks at your last 30 days of Claude Code use and offers changes to your user-le
 2. **Output limits**, if large output cost you money: `BASH_MAX_OUTPUT_LENGTH=15000` and `MAX_MCP_OUTPUT_TOKENS=10000` in the settings' `env`.
 3. **Token-hygiene instructions** in `~/.claude/CLAUDE.md`, picked from what it found, between markers so the rest of the file is untouched.
 
-Every changed file is backed up first (`settings.json.token-doctor-backup-…`) and written atomically, through symlinks and with its permissions kept. A settings file that isn't valid JSON, or whose `hooks` or `env` it would have to overwrite, is never touched. Running `fix` after an upgrade offers to update the installed hook. `--dry-run` previews, `--yes` applies without asking, `--block` installs the hook in blocking mode, and `fix --uninstall` removes everything it added (output limits only if you haven't changed them since).
+Every changed file is backed up first (`settings.json.token-doctor-backup-…`) and written atomically, through symlinks and with its permissions kept. A settings file that isn't valid JSON, or whose `hooks` or `env` it would have to overwrite, is never touched. Running `fix` after an upgrade offers to update the installed hook. `--dry-run` previews, `--yes` applies without asking, `--only 1,3` applies just those numbered changes, `--block` installs the hook in blocking mode, and `fix --uninstall` removes everything it added (output limits only if you haven't changed them since).
 
 ### `token-doctor hook`
 

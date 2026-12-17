@@ -57,6 +57,7 @@ report:
 fix:
   --yes                 apply every suggested change without asking
   --dry-run             show the changes without making them
+  --only <n,n>          apply only these numbered changes from the list, without asking
   --block               make the hook stop a message once instead of only warning
   --uninstall           remove everything fix added
 
@@ -102,6 +103,7 @@ const COMMANDS = {
     ...COMMON,
     yes: { type: 'boolean', short: 'y', default: false },
     'dry-run': { type: 'boolean', default: false },
+    only: { type: 'string' },
     block: { type: 'boolean', default: false },
     uninstall: { type: 'boolean', default: false },
   },
@@ -113,6 +115,7 @@ const COMMANDS = {
   },
   hook: {
     block: { type: 'boolean', default: false },
+    plugin: { type: 'boolean', default: false },
     'min-tokens': { type: 'string', default: '50000' },
     'min-usd': { type: 'string', default: '0.5' },
     help: { type: 'boolean', short: 'h', default: false },
@@ -237,6 +240,13 @@ async function report(values: Record<string, any>): Promise<number> {
   return 0;
 }
 
+/** "1,3" or "1 3" to a set of change numbers. */
+function parseOnly(v: string): Set<number> {
+  const parts = v.split(/[\s,]+/).filter(Boolean);
+  if (!parts.length || parts.some((x) => !/^[1-9]\d*$/.test(x))) throw new Error(`--only takes change numbers from the list, like --only 1,3 (got "${v}").`);
+  return new Set(parts.map(Number));
+}
+
 async function ask(rl: readline.Interface | undefined, q: string): Promise<boolean> {
   if (!rl) return true;
   const a = (await rl.question(`${q} [y/N] `)).trim().toLowerCase();
@@ -246,8 +256,9 @@ async function ask(rl: readline.Interface | undefined, q: string): Promise<boole
 async function runFix(values: Record<string, any>): Promise<number> {
   const home = fix.claudeHome();
   const before = fix.readFiles(home);
-  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !values.yes && !values['dry-run'];
-  if (!interactive && !values.yes && !values['dry-run']) {
+  const only = values.only === undefined ? undefined : parseOnly(values.only);
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !values.yes && !values['dry-run'] && !only;
+  if (!interactive && !values.yes && !values['dry-run'] && !only) {
     throw new Error('fix changes your Claude Code settings: run it in a terminal to choose changes, or pass --yes (or --dry-run to preview).');
   }
   const rl = interactive ? readline.createInterface({ input: process.stdin, output: process.stdout }) : undefined;
@@ -272,6 +283,9 @@ async function runFix(values: Record<string, any>): Promise<number> {
     // Once installed in blocking mode, a later fix keeps it blocking.
     const block = values.block || fix.hookBlocks(before.settings);
     const changes = fix.plan(a, before, cmd, block);
+    if (fix.pluginEnabled(before.settings)) {
+      process.stdout.write('The token-doctor plugin is enabled and already warns before an expired cache, so fix adds no hook.\n');
+    }
     if (before.settings.disableAllHooks === true) {
       process.stdout.write('Note: "disableAllHooks" is on in your settings, so Claude Code runs no hooks, the token-doctor one included.\n');
     }
@@ -284,8 +298,12 @@ async function runFix(values: Record<string, any>): Promise<number> {
       const where = path.join(home, c.file === 'settings' ? 'settings.json' : 'CLAUDE.md');
       process.stdout.write(`\n${i + 1}. ${c.title}\n   ${c.why}\n   Adds to ${where}:\n${c.preview.replace(/^/gm, '     ')}\n`);
       if (c.id === 'hook' && cmd.startsWith('npx')) process.stdout.write('   Tip: npm install -g token-doctor makes the hook start faster.\n');
-      if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
+      if (only) {
+        if (!values['dry-run'] && only.has(i + 1)) chosen.push(c);
+      } else if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
     }
+    const missing = only ? [...only].filter((n) => n > changes.length) : [];
+    if (missing.length) throw new Error(`There is no change ${missing.join(', ')}: the list has ${changes.length}. Run fix --dry-run to see it.`);
     if (values['dry-run']) {
       process.stdout.write('\nDry run: nothing was changed.\n');
       return 0;
@@ -329,6 +347,14 @@ async function runHookCommand(values: Record<string, any>): Promise<number> {
     const chunks: Buffer[] = [];
     for await (const c of process.stdin) chunks.push(c as Buffer);
     const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as HookInput;
+    // Run by the plugin: when `fix` also installed the hook in settings, that one speaks, not both.
+    if (values.plugin) {
+      try {
+        if (fix.hasHook(JSON.parse(fs.readFileSync(path.join(fix.claudeHome(), 'settings.json'), 'utf8')))) return 0;
+      } catch {
+        // no readable settings: no other hook
+      }
+    }
     const out = runHook(input, {
       block: values.block,
       minTokens: nonNegative(values['min-tokens'], 50_000),

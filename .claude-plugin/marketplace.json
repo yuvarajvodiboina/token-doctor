@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "token-doctor",
+  "description": "Token Doctor: find out why Claude Code burns your tokens, and fix it.",
+  "owner": { "name": "Yuvaraj Vodiboina", "url": "https://github.com/yuvarajvodiboina" },
+  "plugins": [
+    {
+      "name": "token-doctor",
+      "displayName": "Token Doctor",
+      "description": "A ranked report of why Claude Code burns your tokens or usage limits, with a fix for each, and a warning before a message re-sends an expired cache. Runs locally; nothing is sent anywhere.",
+      "category": "productivity",
+      "tags": ["tokens", "usage", "cost", "prompt-caching"],
+      "source": { "source": "npm", "package": "token-doctor", "version": "^0.4.0" }
+    }
+  ]
+}

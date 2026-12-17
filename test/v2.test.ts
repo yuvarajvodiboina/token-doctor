@@ -737,3 +737,71 @@ test('--plan switches the unit, rejects unknown values, and JSON says which plan
   const json = spawnSync(process.execPath, [...args, '--plan', 'subscription', '--json'], { encoding: 'utf8' });
   assert.equal(JSON.parse(json.stdout).plan, 'subscription');
 });
+
+// ---------- plugin
+
+test('fix adds no hook when the token-doctor plugin is enabled, since the plugin brings its own', async () => {
+  const a = await emptyAnalysis();
+  const files: fix.Files = { settings: { enabledPlugins: { [fix.PLUGIN_ID]: true } }, claudeMd: '' };
+  assert.ok(!fix.plan(a, files, 'token-doctor hook', false).some((c) => c.id === 'hook'));
+  const off: fix.Files = { settings: { enabledPlugins: { [fix.PLUGIN_ID]: false } }, claudeMd: '' };
+  assert.ok(fix.plan(a, off, 'token-doctor hook', false).some((c) => c.id === 'hook'));
+});
+
+test('hook --plugin stays silent when fix installed the hook in settings, so warnings never repeat', () => {
+  const p = path.join(tempDir(), 't.jsonl');
+  fs.writeFileSync(p, new Transcript('s', '/w').assistant('m1', '2020-01-01T00:00:00Z', { write: 100 }).text());
+  const run = (home: string, id: string) =>
+    spawnSync(process.execPath, [CLI, 'hook', '--plugin', '--min-tokens', '0', '--min-usd', '0'], {
+      input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'resume', session_id: id, transcript_path: p }),
+      encoding: 'utf8',
+      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+    });
+  const plain = tempDir();
+  assert.match(run(plain, 'a').stdout, /systemMessage/, 'no other hook: the plugin speaks');
+  const withFix = tempDir();
+  fs.writeFileSync(path.join(withFix, 'settings.json'), JSON.stringify({ hooks: fix.hookEntries('npx -y token-doctor@0.3.0 hook', false) }));
+  const r = run(withFix, 'b');
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '', 'the settings hook speaks instead');
+});
+
+test('fix --only applies just the chosen changes without asking, and rejects numbers not in the list', () => {
+  const home = tempDir();
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
+  const run = (...a: string[]) => spawnSync(process.execPath, [CLI, 'fix', '--dir', tempDir(), ...a], { env, encoding: 'utf8' });
+  const bad = run('--only', '1,x');
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /--only takes change numbers/);
+  const missing = run('--only', '7');
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /There is no change 7/);
+  assert.ok(!fs.existsSync(path.join(home, 'settings.json')), 'nothing written on an error');
+  const ok = run('--only', '1');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(fix.hasHook(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'))));
+});
+
+test('plugin files agree with the package: version, hook command and pre-approved commands', () => {
+  const root = path.join(import.meta.dirname, '..');
+  const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+  const pkg = JSON.parse(read('package.json'));
+  const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
+  const market = JSON.parse(read('.claude-plugin/marketplace.json'));
+  assert.equal(plugin.version, pkg.version);
+  assert.equal(market.plugins[0].name, plugin.name);
+  assert.equal(`${market.name}`, fix.PLUGIN_ID.split('@')[1]);
+  assert.equal(market.plugins[0].source.package, pkg.name);
+  assert.equal(market.plugins[0].source.version, `^${pkg.version}`);
+  for (const f of ['.claude-plugin/plugin.json', 'skills', 'hooks', 'dist']) assert.ok(pkg.files.includes(f), `package.json files must ship ${f}`);
+  const hooks = JSON.parse(read('hooks/hooks.json')).hooks;
+  for (const ev of ['SessionStart', 'UserPromptSubmit']) assert.match(hooks[ev][0].hooks[0].command, /dist\/cli\.js" hook --plugin/);
+  for (const name of fs.readdirSync(path.join(root, 'skills'))) {
+    const s = read(`skills/${name}/SKILL.md`);
+    const allowed = s.match(/^allowed-tools: Bash\((.*)\)$/m)?.[1];
+    const injected = s.match(/^!`(.*)`$/m)?.[1];
+    assert.ok(allowed && injected, name);
+    const prefix = allowed.replace(/\*$/, '');
+    assert.ok(injected.startsWith(prefix), `${name}: the injected command must be pre-approved`);
+  }
+});

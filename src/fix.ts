@@ -27,6 +27,13 @@ export interface Files {
 
 export const isOurHook = (h: any): boolean => typeof h?.command === 'string' && /(^|[\s/\\])token-doctor(\.cmd)?(@[\w.-]+)?\s+hook(\s|$)/.test(h.command);
 
+/** The id of the token-doctor Claude Code plugin, as it appears in `enabledPlugins`. */
+export const PLUGIN_ID = 'token-doctor@token-doctor';
+
+/** Whether the token-doctor plugin is enabled: it brings its own hook, so fix must not add another. */
+export const pluginEnabled = (settings: Record<string, any>): boolean =>
+  !!settings.enabledPlugins && typeof settings.enabledPlugins === 'object' && settings.enabledPlugins[PLUGIN_ID] === true;
+
 export function hasHook(settings: Record<string, any>): boolean {
   const hooks = settings.hooks;
   if (!hooks || typeof hooks !== 'object') return false;
@@ -139,7 +146,9 @@ export function plan(a: Analysis, files: Files, hookCommand: string, block: bool
   const env = files.settings.env && typeof files.settings.env === 'object' ? files.settings.env : {};
   const want = ourHooks({ hooks: hookEntries(hookCommand, block) });
   const have = ourHooks(files.settings);
-  if (have.length && have.join('\n') !== want.join('\n')) {
+  if (pluginEnabled(files.settings)) {
+    // The plugin's hook already warns; a second one would repeat every warning.
+  } else if (have.length && have.join('\n') !== want.join('\n')) {
     changes.push({
       id: 'hook',
       file: 'settings',

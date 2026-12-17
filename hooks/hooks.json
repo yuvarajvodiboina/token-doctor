@@ -1,0 +1,16 @@
+{
+  "description": "Warn before a message re-sends an expired prompt cache. Silent otherwise, and whenever anything goes wrong.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "resume|fork",
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 && node \"${CLAUDE_PLUGIN_ROOT}/dist/cli.js\" hook --plugin || true", "timeout": 10 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 && node \"${CLAUDE_PLUGIN_ROOT}/dist/cli.js\" hook --plugin || true", "timeout": 10 }]
+      }
+    ]
+  }
+}
