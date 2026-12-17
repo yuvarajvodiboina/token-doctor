@@ -93,7 +93,7 @@ To use it without leaving Claude Code, add the plugin. In a Claude Code session:
 
 | Command | What it does |
 |---|---|
-| `/token-doctor:report` | runs the report and explains it in the chat: how much was avoidable, the top causes and the one change that helps most for each. Takes the report's options, like `/token-doctor:report --since 7d`. Claude also uses it when you ask why you hit your usage limit |
+| `/token-doctor:report` | runs the report and explains it in the chat: how much was avoidable, the top causes and the one change that helps most for each. Takes the report's options, like `/token-doctor:report --since 7d`. Claude also offers it when you ask why you hit your usage limit (Claude Code asks you once before it runs) |
 | `/token-doctor:open` | opens the report with charts in your browser |
 | `/token-doctor:fix` | lists the fixes for your setup, asks which to apply, and applies only those |
 

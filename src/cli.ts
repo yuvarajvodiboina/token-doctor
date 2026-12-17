@@ -109,6 +109,7 @@ const COMMANDS = {
     yes: { type: 'boolean', short: 'y', default: false },
     'dry-run': { type: 'boolean', default: false },
     only: { type: 'string' },
+    plugin: { type: 'boolean', default: false },
     block: { type: 'boolean', default: false },
     uninstall: { type: 'boolean', default: false },
   },
@@ -295,8 +296,8 @@ async function runFix(values: Record<string, any>): Promise<number> {
     const cmd = fix.hookCommand(VERSION);
     // Once installed in blocking mode, a later fix keeps it blocking.
     const block = values.block || fix.hookBlocks(before.settings);
-    const changes = fix.plan(a, before, cmd, block);
-    if (fix.pluginEnabled(before.settings)) {
+    const changes = fix.plan(a, before, cmd, block, values.plugin);
+    if (values.plugin || fix.pluginEnabled(before.settings)) {
       process.stdout.write('The token-doctor plugin is enabled and already warns before an expired cache, so fix adds no hook.\n');
     }
     if (before.settings.disableAllHooks === true) {

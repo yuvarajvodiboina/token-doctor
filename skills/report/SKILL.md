@@ -1,5 +1,5 @@
 ---
-description: Show where your Claude Code tokens and usage limits went in the last 30 days, and what to change. Use when the user asks why they hit their usage limit, why a session used so many tokens, what costs the most, or for a token or usage report.
+description: Show where your Claude Code tokens and usage limits went in the last 30 days, and what to change. Use when the user asks why they hit their usage limit, why a session used so many tokens, what costs the most, or for a token or usage report. When they name a period, pass it as an argument, like --since 7d for this week or --since 24h for today.
 argument-hint: "[--since 7d] [--project name] [--agent claude,codex] [--plan api]"
 allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../dist/cli.js" --read-only --compare --details --top 5*)
 ---

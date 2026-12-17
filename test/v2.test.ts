@@ -798,6 +798,12 @@ test('plugin files agree with the package: version, hook command and pre-approve
   for (const ev of ['SessionStart', 'UserPromptSubmit']) assert.match(hooks[ev][0].hooks[0].command, /dist\/cli\.js" hook --plugin/);
   for (const name of fs.readdirSync(path.join(root, 'skills'))) {
     const s = read(`skills/${name}/SKILL.md`);
+    const front = s.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '';
+    for (const line of front.split('\n')) {
+      const value = line.slice(line.indexOf(':') + 1).trim();
+      // An unquoted YAML value with ": " in it breaks the whole header, and Claude Code then drops every field.
+      assert.ok(/^["']/.test(value) || !value.includes(': '), `${name}: quote this value or drop the ": " (${line})`);
+    }
     const allowed = s.match(/^allowed-tools: Bash\((.*)\)$/m)?.[1];
     const injected = s.match(/^!`(.*)`$/m)?.[1];
     assert.ok(allowed && injected, name);
@@ -853,4 +859,14 @@ test('report --read-only refuses every option that writes a file; --temp writes 
   assert.equal(t.status, 0, t.stderr);
   assert.ok(fs.existsSync(path.join(tmp, 'token-doctor-report.html')));
   assert.match(run('--temp', '--out', 'x.html').stderr, /--out or --temp, not both/);
+});
+
+test('fix --plugin treats the plugin as present: an older settings hook is offered for removal, never an update', () => {
+  const home = tempDir();
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ hooks: fix.hookEntries('npx -y token-doctor@0.2.0 hook', false) }));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
+  const out = execFileSync(process.execPath, [CLI, 'fix', '--plugin', '--dry-run', '--dir', tempDir()], { env, encoding: 'utf8' });
+  assert.match(out, /names: 1 hook_remove\)/);
+  const plain = execFileSync(process.execPath, [CLI, 'fix', '--dry-run', '--dir', tempDir()], { env, encoding: 'utf8' });
+  assert.match(plain, /names: 1 hook\)/, 'outside the plugin, the old hook is updated');
 });

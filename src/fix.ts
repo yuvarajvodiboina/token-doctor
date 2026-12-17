@@ -144,12 +144,13 @@ export function removeHooks(settings: Record<string, any>): Record<string, any> 
 }
 
 /** What `fix` would change, given the analysis and the current files. */
-export function plan(a: Analysis, files: Files, hookCommand: string, block: boolean): Change[] {
+/** `plugin`: run from the plugin, which has its own hook even where settings don't list it as enabled. */
+export function plan(a: Analysis, files: Files, hookCommand: string, block: boolean, plugin = false): Change[] {
   const changes: Change[] = [];
   const env = files.settings.env && typeof files.settings.env === 'object' ? files.settings.env : {};
   const want = ourHooks({ hooks: hookEntries(hookCommand, block) });
   const have = ourHooks(files.settings);
-  if (pluginEnabled(files.settings)) {
+  if (plugin || pluginEnabled(files.settings)) {
     // The plugin brings its own hook, which stays quiet while one is in settings: offer to remove that one.
     if (have.length) {
       changes.push({
