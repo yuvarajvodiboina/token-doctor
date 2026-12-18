@@ -40,7 +40,8 @@ jobs:
       - run: npm pack --pack-destination ${{ runner.temp }}
       - name: Unpack
         shell: bash
-        run: mkdir -p "$RUNNER_TEMP/pkg" && tar -xzf "$RUNNER_TEMP"/token-doctor-*.tgz -C "$RUNNER_TEMP/pkg"
+        # Relative paths: Windows tar reads "D:" in a path as a remote host.
+        run: cd "$RUNNER_TEMP" && mkdir -p pkg && tar -xzf token-doctor-*.tgz -C pkg
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}

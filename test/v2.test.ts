@@ -554,6 +554,7 @@ const usageLine = (id: string) =>
 
 test('an unreadable log file is skipped and counted instead of stopping the report', async (t) => {
   if (process.getuid?.() === 0) return t.skip('root can read any file');
+  if (process.platform === 'win32') return t.skip('chmod cannot make a file unreadable on Windows');
   const dir = tempDir();
   fs.mkdirSync(path.join(dir, 'p'));
   fs.writeFileSync(path.join(dir, 'p', 'ok.jsonl'), usageLine('ok'));
@@ -851,7 +852,7 @@ test('fix --only takes names, lists them in a dry run, and is refused with --uni
 test('report --read-only refuses every option that writes a file; --temp writes to the temp folder', () => {
   const tmp = tempDir();
   const run = (...a: string[]) =>
-    spawnSync(process.execPath, [CLI, '--agent', 'claude', '--dir', tempDir(), ...a], { encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, PATH: '' } });
+    spawnSync(process.execPath, [CLI, '--agent', 'claude', '--dir', tempDir(), ...a], { encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp, PATH: '' } });
   for (const bad of [['--html'], ['--open'], ['--temp'], ['--out', path.join(tmp, 'x.html')]]) {
     const r = run('--read-only', ...bad);
     assert.notEqual(r.status, 0, bad.join(' '));
