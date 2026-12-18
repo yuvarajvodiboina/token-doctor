@@ -14,7 +14,7 @@ The report below was made by token-doctor from this computer's Claude Code logs 
 
 1. Explain the report in plain words, briefly:
    - One sentence first: how much of their usage (or spend) was avoidable, and the biggest cause.
-   - Then the top three causes, each with what it means in one line and the one change that helps most, using their own numbers and the commands or files the report names.
+   - Then the top three causes, each with what it means in one line, in the report's own terms (don't simplify details such as how long a cache lasts), and the one change that helps most, using their own numbers and the commands or files the report names.
    - If the report compares with the period before, say in one line whether things got better or worse.
 2. Do not invent numbers or causes that are not in the report. If it says no activity was found, say so and suggest `--since 90d`.
 3. End with the two follow-ups, in one line each: `/token-doctor:fix` applies the fixes (it asks first), and `/token-doctor:open` shows the report with charts in the browser.
