@@ -795,7 +795,11 @@ test('plugin files agree with the package: version, hook command and pre-approve
   assert.equal(market.plugins[0].source.version, `^${pkg.version}`);
   for (const f of ['.claude-plugin/plugin.json', 'skills', 'hooks', 'dist']) assert.ok(pkg.files.includes(f), `package.json files must ship ${f}`);
   const hooks = JSON.parse(read('hooks/hooks.json')).hooks;
-  for (const ev of ['SessionStart', 'UserPromptSubmit']) assert.match(hooks[ev][0].hooks[0].command, /dist\/cli\.js" hook --plugin/);
+  for (const ev of ['SessionStart', 'UserPromptSubmit']) {
+    // Exec form: no shell, so it runs the same under bash, zsh and PowerShell.
+    const h = hooks[ev][0].hooks[0];
+    assert.deepEqual([h.command, ...h.args], ['node', '${CLAUDE_PLUGIN_ROOT}/dist/cli.js', 'hook', '--plugin'], ev);
+  }
   for (const name of fs.readdirSync(path.join(root, 'skills'))) {
     const s = read(`skills/${name}/SKILL.md`);
     const front = s.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '';

@@ -1,14 +1,15 @@
 name: CI
 on:
   push:
-    branches: [main]
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,3 +20,28 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # The packed package, run as the Claude Code plugin runs it, on each OS and on an older Node.
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm pack --pack-destination ${{ runner.temp }}
+      - name: Unpack
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/pkg" && tar -xzf "$RUNNER_TEMP"/token-doctor-*.tgz -C "$RUNNER_TEMP/pkg"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node test/plugin-smoke.mjs "${{ runner.temp }}/pkg/package"

@@ -4,12 +4,12 @@
     "SessionStart": [
       {
         "matcher": "resume|fork",
-        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 && node \"${CLAUDE_PLUGIN_ROOT}/dist/cli.js\" hook --plugin || true", "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/dist/cli.js", "hook", "--plugin"], "timeout": 10 }]
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 && node \"${CLAUDE_PLUGIN_ROOT}/dist/cli.js\" hook --plugin || true", "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/dist/cli.js", "hook", "--plugin"], "timeout": 10 }]
       }
     ]
   }

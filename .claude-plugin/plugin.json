@@ -3,9 +3,19 @@
   "displayName": "Token Doctor",
   "version": "0.4.0",
   "description": "Find out why Claude Code burns your tokens or usage limits, and fix it: a ranked report of the causes with a fix for each, and a warning before a message re-sends an expired cache.",
-  "author": { "name": "Yuvaraj Vodiboina", "url": "https://github.com/yuvarajvodiboina" },
+  "author": {
+    "name": "Yuvaraj Vodiboina",
+    "url": "https://github.com/yuvarajvodiboina"
+  },
   "homepage": "https://github.com/yuvarajvodiboina/token-doctor",
   "repository": "https://github.com/yuvarajvodiboina/token-doctor",
   "license": "MIT",
-  "keywords": ["tokens", "usage", "usage-limits", "prompt-caching", "cost", "claude-code"]
+  "keywords": [
+    "tokens",
+    "usage",
+    "usage-limits",
+    "prompt-caching",
+    "cost",
+    "claude-code"
+  ]
 }
