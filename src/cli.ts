@@ -279,13 +279,23 @@ async function runFix(values: Record<string, any>): Promise<number> {
   try {
     if (values.uninstall) {
       const after = fix.uninstall(before);
-      if (JSON.stringify(after) === JSON.stringify(before)) {
+      const same = JSON.stringify(after) === JSON.stringify(before);
+      // The hook's memory of reported gaps; kept while the plugin still runs the hook.
+      const state = defaultStateFile();
+      const dropState = !fix.pluginEnabled(before.settings) && fs.existsSync(state);
+      if (same && !dropState) {
         process.stdout.write('Nothing to remove: token-doctor has not changed your Claude Code setup.\n');
         return 0;
       }
-      process.stdout.write(`This removes the token-doctor hook, the output limits it set (if still unchanged) and its CLAUDE.md block, in ${home}.\n`);
+      const parts = same ? [] : ['the token-doctor hook, the output limits it set (if still unchanged) and its CLAUDE.md block'];
+      if (dropState) parts.push(`the hook's memory of past warnings (${state})`);
+      process.stdout.write(`This removes ${parts.join(', and ')}, in ${home}.\n`);
       if (values['dry-run'] || !(await ask(rl, 'Remove them?'))) return 0;
-      const backups = fix.writeFiles(home, before, after);
+      const backups = same ? [] : fix.writeFiles(home, before, after);
+      if (dropState) {
+        fs.rmSync(state, { force: true });
+        try { fs.rmdirSync(path.dirname(state)); } catch { /* not empty, or already gone */ }
+      }
       process.stdout.write(`Removed.${backups.length ? ` Backups: ${backups.join(', ')}` : ''}\n`);
       return 0;
     }
@@ -309,11 +319,13 @@ async function runFix(values: Record<string, any>): Promise<number> {
     }
     const chosen: fix.Change[] = [];
     for (const [i, c] of changes.entries()) {
+      // With --only, list just the changes being applied (a dry run still lists them all).
+      if (only && !values['dry-run'] && !only.has(i + 1) && !only.has(c.id)) continue;
       const where = path.join(home, c.file === 'settings' ? 'settings.json' : 'CLAUDE.md');
       process.stdout.write(`\n${i + 1}. ${c.title}\n   ${c.why}\n   ${c.id === 'hook_remove' ? 'Removes from' : 'Adds to'} ${where}:\n${c.preview.replace(/^/gm, '     ')}\n`);
       if (c.id === 'hook' && cmd.startsWith('npx')) process.stdout.write('   Tip: npm install -g token-doctor makes the hook start faster.\n');
       if (only) {
-        if (!values['dry-run'] && (only.has(i + 1) || only.has(c.id))) chosen.push(c);
+        if (!values['dry-run']) chosen.push(c);
       } else if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
     }
     const missing = only ? [...only].filter((n) => (typeof n === 'number' ? n > changes.length : !changes.some((c) => c.id === n))) : [];

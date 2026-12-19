@@ -783,6 +783,39 @@ test('fix --only applies just the chosen changes without asking, and rejects num
   assert.ok(fix.hasHook(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'))));
 });
 
+test('fix --only lists just the changes it applies; a dry run lists them all', () => {
+  const home = tempDir();
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
+  const logs = path.join(import.meta.dirname, 'fixtures', 'golden', 'claude', 'projects');
+  const run = (...a: string[]) => spawnSync(process.execPath, [CLI, 'fix', '--dir', logs, '--since', '2026-12-01', ...a], { env, encoding: 'utf8' });
+  const dry = run('--dry-run');
+  assert.match(dry.stdout, /^1\. /m);
+  assert.match(dry.stdout, /^2\. Add token-hygiene/m);
+  const one = run('--only', 'claude_md');
+  assert.equal(one.status, 0, one.stderr);
+  assert.doesNotMatch(one.stdout, /^1\. /m, 'the change not chosen is not listed');
+  assert.match(one.stdout, /^2\. Add token-hygiene[\s\S]*Applied 1 change\./m);
+});
+
+test('fix --uninstall also removes the hook memory, unless the plugin still runs the hook', () => {
+  const home = tempDir();
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
+  const state = path.join(home, 'token-doctor', 'hook-state.json');
+  const un = () => spawnSync(process.execPath, [CLI, 'fix', '--uninstall', '--yes'], { env, encoding: 'utf8' });
+  fs.mkdirSync(path.dirname(state));
+  fs.writeFileSync(state, '{}');
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { [fix.PLUGIN_ID]: true } }));
+  assert.match(un().stdout, /Nothing to remove/);
+  assert.ok(fs.existsSync(state), 'kept while the plugin is enabled');
+  fs.writeFileSync(path.join(home, 'settings.json'), '{}');
+  const r = un();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /memory of past warnings[\s\S]*Removed\./);
+  assert.ok(!fs.existsSync(path.dirname(state)), 'the token-doctor folder is gone');
+  assert.equal(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'), '{}', 'settings untouched');
+  assert.match(un().stdout, /Nothing to remove/);
+});
+
 test('plugin files agree with the package: version, hook command and pre-approved commands', () => {
   const root = path.join(import.meta.dirname, '..');
   const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');

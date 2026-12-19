@@ -31,7 +31,8 @@ function golden(name: string, actual: string): void {
     return;
   }
   assert.ok(fs.existsSync(file), `missing ${name}: run UPDATE_GOLDEN=1 npm test`);
-  assert.equal(actual, fs.readFileSync(file, 'utf8'), `${name} differs from the expected output`);
+  // A checkout with core.autocrlf may have written the expected files with CRLF.
+  assert.equal(actual, fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), `${name} differs from the expected output`);
 }
 
 const col = await collect({
