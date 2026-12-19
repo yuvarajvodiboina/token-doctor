@@ -292,8 +292,17 @@ export function writeFiles(home: string, before: Files, after: Files): string[] 
     if (b) backups.push(b);
   }
   if (before.claudeMd !== after.claudeMd) {
-    const b = writeWithBackup(path.join(home, 'CLAUDE.md'), after.claudeMd, stamp);
-    if (b) backups.push(b);
+    const md = path.join(home, 'CLAUDE.md');
+    if (!after.claudeMd.trim() && fs.existsSync(md) && !fs.lstatSync(md).isSymbolicLink()) {
+      // Nothing left but token-doctor's removed block: take away the file it made, keeping a backup.
+      const backup = `${md}.token-doctor-backup-${stamp}`;
+      fs.copyFileSync(md, backup);
+      fs.rmSync(md);
+      backups.push(backup);
+    } else {
+      const b = writeWithBackup(md, after.claudeMd, stamp);
+      if (b) backups.push(b);
+    }
   }
   return backups;
 }

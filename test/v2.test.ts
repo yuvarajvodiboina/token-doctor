@@ -797,6 +797,20 @@ test('fix --only lists just the changes it applies; a dry run lists them all', (
   assert.match(one.stdout, /^2\. Add token-hygiene[\s\S]*Applied 1 change\./m);
 });
 
+test('fix --uninstall deletes a CLAUDE.md that held only its block, and keeps one with other text', () => {
+  for (const [start, left] of [[undefined, false], ['# Mine\n', true]] as const) {
+    const home = tempDir();
+    const md = path.join(home, 'CLAUDE.md');
+    if (start) fs.writeFileSync(md, start);
+    const files = fix.readFiles(home);
+    fix.writeFiles(home, files, { ...files, claudeMd: fix.withBlock(files.claudeMd, fix.claudeMdBlock([])) });
+    const added = fix.readFiles(home);
+    fix.writeFiles(home, added, fix.uninstall(added));
+    assert.equal(fs.existsSync(md), left);
+    if (left) assert.equal(fs.readFileSync(md, 'utf8').trim(), '# Mine');
+  }
+});
+
 test('fix --uninstall also removes the hook memory, unless the plugin still runs the hook', () => {
   const home = tempDir();
   const env = { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '' };
