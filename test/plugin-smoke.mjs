@@ -29,6 +29,12 @@ const line = {
 const transcript = path.join(logs, 'proj', 'smoke.jsonl');
 fs.writeFileSync(transcript, JSON.stringify(line) + '\n');
 
+// Another session, stopped by the 5-hour limit an hour later.
+fs.writeFileSync(path.join(logs, 'proj', 'limit.jsonl'), JSON.stringify({
+  sessionId: 'limit', cwd: '/w', timestamp: new Date(Date.now() - 3600_000).toISOString(), type: 'assistant', isApiErrorMessage: true, error: 'rate_limit',
+  quotaLimits: { rateLimitType: 'five_hour', resetsAt: Math.round(Date.now() / 1000) + 2 * 3600 }, message: { id: 'l1', model: '<synthetic>', content: [] },
+}) + '\n');
+
 const env = { ...process.env, CLAUDE_CONFIG_DIR: home, CLAUDE_PLUGIN_ROOT: root };
 const fill = (s) => s.replaceAll('${CLAUDE_PLUGIN_ROOT}', root);
 
@@ -70,11 +76,13 @@ for (const name of fs.readdirSync(path.join(root, 'skills'))) {
   let args = cmd[2].replace(' $ARGUMENTS', '').split(' ');
   if (!directory) {
     if (name === 'open') args = args.filter((a) => a !== '--open').concat('--html'); // no browser in CI
-    args.push('--dir', logs, '--codex-dir', path.join(tmp, 'none'), '--gemini-dir', path.join(tmp, 'none'));
+    args.push('--dir', logs);
+    if (name !== 'limit') args.push('--codex-dir', path.join(tmp, 'none'), '--gemini-dir', path.join(tmp, 'none'));
   }
   const r = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...env, TMPDIR: tmp, TEMP: tmp, TMP: tmp, ...(directory ? { PATH: '', Path: '' } : {}) } }); // no PATH, no browser
   assert.equal(r.status, 0, `${name} exit ${r.status}: ${r.stderr}`);
   assert.ok(r.stdout.length > 0, name);
+  if (name === 'limit') assert.match(r.stdout, /what used up your 5-hour limit[\s\S]*100%  w /);
   console.log(`ok command ${name}: ${r.stdout.split('\n')[0].slice(0, 70)}`);
 }
 const page = directory ? path.join(home, 'token-doctor', 'report.html') : path.join(tmp, 'token-doctor-report.html');

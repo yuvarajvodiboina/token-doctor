@@ -11,7 +11,9 @@ import * as fix from './fix.ts';
 import { defaultStateFile } from './hook.ts';
 import { runHookCommand } from './hook-command.ts';
 import { renderHtml } from './html.ts';
+import { NO_LIMIT, WEEK, limitHits, limitJson, limitReport, pickHit, renderLimit } from './limit.ts';
 import { openFile } from './open.ts';
+import { parseFile } from './parse.ts';
 import { detectPlan } from './plan.ts';
 import { redact } from './redact.ts';
 import { color, plain, render, toJson } from './report.ts';
@@ -32,6 +34,7 @@ const HELP = `token-doctor ${VERSION}: find out why your AI coding agent burns t
 
 Usage:
   token-doctor [report] [options]   rank the causes of waste, with fixes (default)
+  token-doctor limit [options]      explain what used up the last Claude Code limit you hit
   token-doctor fix [options]        apply fixes to your Claude Code setup, after asking
   token-doctor check [options]      fail when spend or waste is over a budget (for CI)
   token-doctor hook [--block]       Claude Code hook: warn before re-sending an expired cache
@@ -58,6 +61,11 @@ report:
   --read-only           refuse the options above that write a file (the Claude Code plugin uses this)
   --redact              hide project, file and command names, for sharing
   --json                print machine-readable JSON
+
+limit (Claude Code only; --agent and --project do not apply):
+  --back <n>            look at the limit n hits before the latest one (default 0)
+  --weekly              only weekly limits
+  --redact, --json      as for report
 
 fix:
   --yes                 apply every suggested change without asking
@@ -105,6 +113,16 @@ const COMMANDS = {
     json: { type: 'boolean', default: false },
     plan: { type: 'string', default: 'auto' },
     version: { type: 'boolean', short: 'v', default: false },
+  },
+  limit: {
+    since: COMMON.since,
+    dir: COMMON.dir,
+    'min-output': COMMON['min-output'],
+    help: COMMON.help,
+    back: { type: 'string', default: '0' },
+    weekly: { type: 'boolean', default: false },
+    redact: { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
   },
   fix: {
     ...COMMON,
@@ -241,6 +259,31 @@ async function report(values: Record<string, any>): Promise<number> {
       planDetected,
     }),
   );
+  return 0;
+}
+
+async function runLimit(values: Record<string, any>): Promise<number> {
+  const back = Number(values.back);
+  if (!/^\d+$/.test(String(values.back).trim())) throw new Error('--back must be a whole number of 0 or more.');
+  const opt = readOptions(values, '30d');
+  const sinceLabel = `in the ${sinceLabelOf(opt.since)}`;
+  // A weekly limit counts use from up to a week before it was hit.
+  const col = await collect({ ...opt, agents: ['claude'], sinceMs: opt.sinceMs - WEEK });
+  const hits = limitHits(col.chains, opt.sinceMs);
+  const hit = pickHit(hits, { weekly: values.weekly, back });
+  if (!hit) {
+    if (back && pickHit(hits, { weekly: values.weekly })) throw new Error(`There are not that many limits ${sinceLabel}: use a smaller --back, or a longer --since.`);
+    process.stdout.write(values.json ? 'null\n' : NO_LIMIT(sinceLabel, values.weekly));
+    return 0;
+  }
+  let r = await limitReport(col, hit, hits, parseFile, opt.minOutputTokens);
+  if (values.redact) r = redact(r);
+  if (values.json) {
+    process.stdout.write(limitJson(r, hits) + '\n');
+    return 0;
+  }
+  const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+  process.stdout.write(renderLimit(r, { style: useColor ? color : plain, sinceLabel, hits, earlier: pickHit(hits, { weekly: values.weekly, back: back + 1 }) && `For an earlier one: token-doctor limit${values.weekly ? ' --weekly' : ''} --back ${back + 1}` }));
   return 0;
 }
 
@@ -382,6 +425,7 @@ async function main(): Promise<number> {
       minUsd: nonNegative(v['min-usd'], 0.5),
     });
   }
+  if (cmd === 'limit') return runLimit(v);
   if (cmd === 'fix') return runFix(v);
   if (cmd === 'check') return runCheck(v);
   return report(v);

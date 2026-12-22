@@ -1,5 +1,5 @@
 // Entry point of the edition in Anthropic's plugin directory (see directory/README.md): the
-// report, the same report in the browser, and the expired-cache warning. It reads Claude Code's
+// report, the same report in the browser, what used up a plan limit, and the expired-cache warning. It reads Claude Code's
 // own logs only, never changes settings or instructions, and makes no network requests.
 // Built by scripts/build-directory.mjs, which ships only the modules imported from here.
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import { compare } from './compare.ts';
 import { collectFrom, windowOf } from './core.ts';
 import { runHookCommand } from './hook-command.ts';
 import { renderHtml } from './html.ts';
+import { NO_LIMIT, WEEK, limitHits, limitReport, pickHit, renderLimit } from './limit.ts';
 import { openFile } from './open.ts';
 import { findLogFiles, parseFile } from './parse.ts';
 import { redact } from './redact.ts';
@@ -27,6 +28,46 @@ const OPTIONS = {
   redact: { type: 'boolean', default: false },
 } as const;
 
+/** Claude Code's logs changed since a time; older ones cannot hold newer calls. */
+const logsSince = (ms: number): string[] =>
+  findLogFiles(path.join(claudeHome(), 'projects')).filter((f) => {
+    try {
+      return fs.statSync(f).mtimeMs >= ms;
+    } catch {
+      return false; // removed since it was listed
+    }
+  });
+
+const labelOf = (since: string): string => (/^\d+\s*[hdw]$/.test(since) ? `last ${since}` : `period since ${since}`);
+
+const LIMIT_OPTIONS = {
+  since: { type: 'string', default: '30d' },
+  back: { type: 'string', default: '0' },
+  weekly: { type: 'boolean', default: false },
+  redact: { type: 'boolean', default: false },
+} as const;
+
+async function limit(args: string[]): Promise<void> {
+  const { values } = parseArgs({ args, options: LIMIT_OPTIONS, strict: true, allowPositionals: false });
+  if (!/^\d+$/.test(values.back.trim())) throw new Error('--back must be a whole number of 0 or more.');
+  const back = Number(values.back);
+  const since = values.since.trim();
+  const sinceMs = parseSince(since);
+  const sinceLabel = `in the ${labelOf(since)}`;
+  // A weekly limit counts use from up to a week before it was hit.
+  const col = await collectFrom(logsSince(sinceMs - WEEK), parseFile, { sinceMs: sinceMs - WEEK, minOutputTokens: 2000 });
+  const hits = limitHits(col.chains, sinceMs);
+  const hit = pickHit(hits, { weekly: values.weekly, back });
+  if (!hit) {
+    if (back && pickHit(hits, { weekly: values.weekly })) throw new Error(`There are not that many limits ${sinceLabel}: use a smaller --back, or a longer --since.`);
+    process.stdout.write(NO_LIMIT(sinceLabel, values.weekly));
+    return;
+  }
+  const r = await limitReport(col, hit, hits, parseFile);
+  const earlier = pickHit(hits, { weekly: values.weekly, back: back + 1 }) && `For an earlier one: /token-doctor:limit${values.weekly ? ' --weekly' : ''} --back ${back + 1}`;
+  process.stdout.write(renderLimit(values.redact ? redact(r) : r, { style: plain, sinceLabel, hits, earlier }));
+}
+
 async function report(args: string[], inBrowser: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: OPTIONS, strict: true, allowPositionals: false });
   const planArg = values.plan.trim().toLowerCase();
@@ -35,14 +76,7 @@ async function report(args: string[], inBrowser: boolean): Promise<void> {
   const sinceMs = parseSince(since);
   const span = Date.now() - sinceMs;
   const fromMs = sinceMs - span; // the period before, to compare with
-  const files = findLogFiles(path.join(claudeHome(), 'projects')).filter((f) => {
-    try {
-      return fs.statSync(f).mtimeMs >= fromMs;
-    } catch {
-      return false; // removed since it was listed
-    }
-  });
-  const col = await collectFrom(files, parseFile, { sinceMs: fromMs, minOutputTokens: 2000, project: values.project });
+  const col = await collectFrom(logsSince(fromMs), parseFile, { sinceMs: fromMs, minOutputTokens: 2000, project: values.project });
   let a = windowOf(col, sinceMs);
   let prev = windowOf(col, fromMs, sinceMs);
   if (values.redact) {
@@ -53,7 +87,7 @@ async function report(args: string[], inBrowser: boolean): Promise<void> {
   const plan: Plan = planArg === 'auto' ? (claudePlan() ?? 'api') : (planArg as Plan);
   const units: Units = { plan, totalUsd: a.summary.costUsd };
   const relative = /^\d+\s*[hdw]$/.test(since);
-  const sinceLabel = relative ? `last ${since}` : `period since ${since}`;
+  const sinceLabel = labelOf(since);
 
   if (inBrowser) {
     const out = path.join(claudeHome(), 'token-doctor', 'report.html');
@@ -85,8 +119,9 @@ if (command === 'hook') {
   await runHookCommand({ block: false, plugin: true, minTokens: 50_000, minUsd: 0.5 });
 } else {
   try {
-    if (command !== 'report' && command !== 'open') throw new Error(`Unknown command "${command ?? ''}": use report, open or hook.`);
-    await report(rest, command === 'open');
+    if (command === 'limit') await limit(rest);
+    else if (command === 'report' || command === 'open') await report(rest, command === 'open');
+    else throw new Error(`Unknown command "${command ?? ''}": use report, open, limit or hook.`);
   } catch (err) {
     process.stderr.write(`token-doctor: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;

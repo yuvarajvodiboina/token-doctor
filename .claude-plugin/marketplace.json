@@ -10,7 +10,7 @@
       "description": "A ranked report of why Claude Code burns your tokens or usage limits, with a fix for each, and a warning before a message re-sends an expired cache. Runs locally; nothing is sent anywhere.",
       "category": "productivity",
       "tags": ["tokens", "usage", "cost", "prompt-caching"],
-      "source": { "source": "npm", "package": "token-doctor", "version": "^0.4.0" }
+      "source": { "source": "npm", "package": "token-doctor", "version": "^0.5.0" }
     }
   ]
 }

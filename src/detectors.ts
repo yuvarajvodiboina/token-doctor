@@ -1,12 +1,17 @@
 import { contextSize } from './parse.ts';
 import { cacheLifetime, readPricePerToken, writePricePerToken } from './pricing.ts';
-import type { Chain, Finding, ToolUse } from './types.ts';
+import type { Call, Chain, Finding, ToolUse } from './types.ts';
 
 export interface DetectOptions {
   /** Only report findings at or after this time (epoch ms). Earlier calls still give context. */
   sinceMs: number;
   /** Tool results at or above this many tokens count as large output. */
   minOutputTokens: number;
+  /**
+   * Count only the cost of these calls. A large result is paid for on every later turn, so a
+   * report on one plan-limit window must leave out the turns before and after it.
+   */
+  counts?: (c: Call) => boolean;
 }
 
 /** Below this, a lost prefix is too small to matter. */
@@ -27,7 +32,7 @@ export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
   for (let i = 1; i < chain.calls.length; i++) {
     const c = chain.calls[i]!;
     const prev = chain.calls[i - 1]!;
-    if (c.ts < opt.sinceMs || c.afterCompaction) continue;
+    if (c.ts < opt.sinceMs || c.afterCompaction || (opt.counts && !opt.counts(c))) continue;
     // Everything the previous request sent is what this one could have read from cache.
     const prevPrompt = contextSize(prev);
     if (prevPrompt < MIN_PREFIX) continue;
@@ -77,9 +82,18 @@ export function detectCacheMisses(chain: Chain, opt: DetectOptions): Finding[] {
 }
 
 /** Tokens of a result times the price of writing it once and reading it on every later turn. */
-function carryCost(chain: Chain, idx: number, tokens: number): { cost: number; turns: number } | undefined {
+function carryCost(chain: Chain, idx: number, tokens: number, counts?: (c: Call) => boolean): { cost: number; turns: number } | undefined {
   const c = chain.calls[idx]!;
   let turns = 0;
+  if (counts) {
+    let cost = counts(c) ? tokens * (writePricePerToken(c) ?? 0) : 0;
+    for (let j = idx + 1; j < chain.calls.length && !chain.calls[j]!.afterCompaction; j++) {
+      if (!counts(chain.calls[j]!)) continue;
+      turns++;
+      cost += tokens * (readPricePerToken(chain.calls[j]!) ?? 0);
+    }
+    return cost > 0 ? { cost, turns } : undefined;
+  }
   for (let j = idx + 1; j < chain.calls.length && !chain.calls[j]!.afterCompaction; j++) turns++;
   const wp = writePricePerToken(c);
   const rp = readPricePerToken(c);
@@ -117,7 +131,7 @@ export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] 
       // Reading a file in full is covered by the repeated-read detector when it is wasteful.
       if (t?.name === 'Read') continue;
       // Only the part above the limit is avoidable: a trimmed result would still cost that much.
-      const carried = carryCost(chain, idx, r.tokens - opt.minOutputTokens);
+      const carried = carryCost(chain, idx, r.tokens - opt.minOutputTokens, opt.counts);
       if (!carried) continue;
       const { cost, turns } = carried;
       const label = toolLabel(t);
@@ -173,7 +187,7 @@ export function detectRepeatedReads(chain: Chain, opt: DetectOptions): Finding[]
       if (!res || res.tokens < 200) continue;
       const at = chain.calls[res.idx]!;
       if (at.ts < opt.sinceMs) continue;
-      const carried = carryCost(chain, res.idx, res.tokens);
+      const carried = carryCost(chain, res.idx, res.tokens, opt.counts);
       if (!carried) continue;
       const { cost } = carried;
       const file = t.filePath.split('#')[0]!;

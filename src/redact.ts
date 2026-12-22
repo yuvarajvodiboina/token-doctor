@@ -4,7 +4,7 @@ import type { Analysis } from './core.ts';
  * A copy of the analysis that is safe to share: project folders become "project 1", "project 2"…
  * (numbered by spend), file names become "file 1"…, and command lines are cut to their label.
  */
-export function redact(a: Analysis): Analysis {
+export function redact<T extends Pick<Analysis, 'sessions' | 'groups'>>(a: T): T {
   const projects = new Map<string, string>();
   const byProjectSpend = new Map<string, number>();
   for (const s of a.sessions) byProjectSpend.set(s.project, (byProjectSpend.get(s.project) ?? 0) + s.costUsd);

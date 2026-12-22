@@ -53,6 +53,15 @@ export interface Call {
 export type Agent = 'claude' | 'codex' | 'gemini';
 export const AGENT_NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
 
+/** A message Claude Code logged when a plan limit stopped it. */
+export interface LimitHit {
+  ts: number;
+  /** Claude Code's name for the limit: five_hour, seven_day, seven_day_opus… */
+  type: string;
+  /** When the limit resets (epoch ms). */
+  resetsAt: number;
+}
+
 /** One linear conversation: a main session file or one subagent file. */
 export interface Chain {
   agent: Agent;
@@ -61,6 +70,8 @@ export interface Chain {
   project: string;
   isSubagent: boolean;
   calls: Call[];
+  /** Plan limits hit in this conversation (Claude Code only). */
+  limits?: LimitHit[];
 }
 
 export type FindingKind = 'cache_rebuild' | 'idle_expiry' | 'large_output' | 'repeated_read';

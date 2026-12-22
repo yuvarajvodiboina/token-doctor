@@ -95,7 +95,13 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
       continue;
     }
 
-    if (o.type !== 'assistant' || o.isApiErrorMessage) continue;
+    if (o.type !== 'assistant') continue;
+    if (o.isApiErrorMessage) {
+      const q = o.error === 'rate_limit' ? o.quotaLimits : undefined;
+      const ts = Date.parse(o.timestamp);
+      if (typeof q?.rateLimitType === 'string' && num(q.resetsAt) && ts) (chain.limits ??= []).push({ ts, type: q.rateLimitType, resetsAt: q.resetsAt * 1000 });
+      continue;
+    }
     const m = o.message;
     if (typeof m?.id !== 'string' || !m.id || !m.usage || typeof m.usage !== 'object' || m.model === '<synthetic>') continue;
     const u = m.usage;
@@ -143,7 +149,7 @@ export async function parseFile(file: string): Promise<Chain | undefined> {
     }
   }
   for (const c of chain.calls) if (c.output < 0) c.output = 0;
-  return chain.calls.length ? chain : undefined;
+  return chain.calls.length || chain.limits ? chain : undefined;
 }
 
 export const contextSize = (c: Call): number => c.input + c.cacheRead + c.cacheWrite;

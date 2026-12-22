@@ -72,6 +72,35 @@ Avoidable usage  23% of your usage went here (≈ $21.70 at API prices)
 
 Shares are weighted by API list prices, the closest public guide to how plan limits are counted. Use `--plan api` or `--plan subscription` to choose yourself.
 
+### Why did I hit my limit?
+
+`token-doctor limit` looks at the exact window of the last limit Claude Code stopped you at, 5-hour or weekly, and explains what used it up:
+
+```
+$ npx token-doctor limit
+Token Doctor · what used up your 5-hour limit
+Hit Dec 11, 15:40 · 2h 40m into a window that opened 13:00 · reset 18:00
+100% below = the Claude Code use logged on this computer in that window
+
+Where it went
+   41%  web-app · 14:10 – 15:40 · 96 turns · up to 310.2k tokens of context
+   35%  api · 13:04 – 15:22 · 120 turns · up to 184.0k tokens of context
+   24%  3 other sessions
+  By type: 46% re-reading the conversation on each turn · 41% new or re-sent content · 13% Claude's replies
+
+Avoidable  30% of it
+   24%  Cache expired while idle · 3×
+        - 14:10 · web-app · 270.0k tokens rewritten after a 15 hour pause · 11%
+        Fix: After a long break, start a new session for the next task instead of continuing a long one.
+  6.0%  Large tool output carried forward · 21×
+        ...
+Without that, at the same pace, the limit would have lasted about 1h 7m longer.
+```
+
+<sub>Example output with illustrative numbers.</sub>
+
+It also says when something else probably used the limit too (Claude chat, another computer): when the window opened well before your first Claude Code turn, or when you logged much less than you usually do before hitting it. `--weekly` looks at the weekly limit, `--back 1` at the one before.
+
 ### Where you see the results
 
 | Where | How |
@@ -89,6 +118,7 @@ Everything runs locally. Nothing is sent anywhere.
 ```
 npx token-doctor                      # what went wrong in the last 30 days
 npx token-doctor --since 7d --compare # this week against last week
+npx token-doctor limit                # what used up the last limit you hit
 npx token-doctor --open               # the same report with charts, in your browser
 npx token-doctor fix                  # apply the fixes to your Claude Code setup
 ```
@@ -106,7 +136,8 @@ To use it without leaving Claude Code, add the plugin. In a Claude Code session:
 
 | Command | What it does |
 |---|---|
-| `/token-doctor:report` | runs the report and explains it in the chat: how much was avoidable, the top causes and the one change that helps most for each. Takes the report's options, like `/token-doctor:report --since 7d`. Claude also offers it when you ask why you hit your usage limit (Claude Code asks you once before it runs) |
+| `/token-doctor:report` | runs the report and explains it in the chat: how much was avoidable, the top causes and the one change that helps most for each. Takes the report's options, like `/token-doctor:report --since 7d`. Claude also offers it when you ask where your usage goes (Claude Code asks you once before it runs) |
+| `/token-doctor:limit` | explains what used up the limit you just hit; `--weekly` for the weekly one. Claude also offers it when you ask why you hit your limit |
 | `/token-doctor:open` | opens the report with charts in your browser |
 | `/token-doctor:fix` | lists the fixes for your setup, asks which to apply, and applies only those |
 
@@ -134,6 +165,22 @@ Ranks the causes of waste by cost, with a fix for each.
 | `--json` | everything, machine-readable |
 | `--top 5`, `--min-output 2000` | how many causes to show; tokens at which a tool result counts as large |
 | `--dir`, `--codex-dir`, `--gemini-dir` | log locations, if not the defaults (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` are respected) |
+
+### `token-doctor limit`
+
+Explains one Claude Code plan limit. Claude Code logs each limit with its reset time, which gives the window it counted: 5 hours, or 7 days for a weekly limit.
+
+| Option | |
+|---|---|
+| `--weekly` | only weekly limits |
+| `--back 1` | the limit before the latest one; `2` for the one before that, and so on |
+| `--since 90d` | how far back to look for limits (default `30d`) |
+| `--redact`, `--json`, `--dir`, `--min-output` | as above |
+
+- Only use inside the window counts, up to the moment of the limit. A large output that arrived earlier counts only for the turns it was carried through inside the window.
+- "How much longer" is an estimate: the avoidable share, at the pace of the rest of the window.
+- "What you usually log" is the median of your other limits of the same kind, and needs at least three.
+- Use on other devices, in Claude chat or in Claude Code on the web is not in these logs, so shares are of what this computer logged, never of the plan's limit itself.
 
 ### `token-doctor fix`
 
@@ -217,7 +264,7 @@ npm run build      # emits dist/ for publishing
 node src/cli.ts --since 7d
 ```
 
-`node scripts/build-directory.mjs <folder>` builds the smaller edition for Anthropic's plugin directory from `directory/` and `src/plugin.ts`: the report and the warning only, for Claude Code only, without `fix`. The directory takes hooks and scripts only from Verified organizations, so that edition can't be listed yet (the `claude-directory` branch holds a build of it). `community/` is the text-only edition for everyone else: a skill that has Claude run the installed `token-doctor` command.
+`node scripts/build-directory.mjs <folder>` builds the smaller edition for Anthropic's plugin directory from `directory/` and `src/plugin.ts`: the reports and the warning only, for Claude Code only, without `fix`. The directory takes hooks and scripts only from Verified organizations, so that edition can't be listed yet (the `claude-directory` branch holds a build of it). `community/` is the text-only edition for everyone else: a skill that has Claude run the installed `token-doctor` command.
 
 `test/golden.test.ts` runs fixed logs for all three agents (`test/fixtures/golden`) through every output and compares the result with the files in `test/golden/`. After a change that is meant to alter the output, check the numbers, then refresh them with `UPDATE_GOLDEN=1 npm test`.
 

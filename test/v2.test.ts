@@ -967,8 +967,12 @@ test('the community edition holds only text and an icon, and asks for nothing up
   assert.deepEqual(files.sort(), ['.claude-plugin/icon.png', '.claude-plugin/plugin.json', 'LICENSE', 'README.md', 'skills/report/SKILL.md']);
   const skill = fs.readFileSync(path.join(root, 'skills/report/SKILL.md'), 'utf8');
   assert.doesNotMatch(skill, /^allowed-tools|!`|\bnpx\b|npm install/m);
-  // The command it gives Claude must be one the tool accepts.
-  const args = skill.match(/^token-doctor (--.*)$/m)![1]!.split(' ');
-  const r = spawnSync(process.execPath, [CLI, ...args, '--dir', tempDir(), '--codex-dir', tempDir(), '--gemini-dir', tempDir()], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
+  // The commands it gives Claude must be ones the tool accepts.
+  const commands = [...skill.matchAll(/^```\ntoken-doctor (.*)\n```$/gm)].map((m) => m[1]!.split(' '));
+  assert.equal(commands.length, 2);
+  for (const args of commands) {
+    const none = tempDir();
+    const r = spawnSync(process.execPath, [CLI, ...args, '--dir', none, ...(args[0] === 'limit' ? [] : ['--codex-dir', none, '--gemini-dir', none])], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
 });

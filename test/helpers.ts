@@ -63,6 +63,18 @@ export class Transcript {
     this.lines.push(JSON.stringify({ ...this.base(ts), type: 'system', subtype: 'compact_boundary' }));
     return this;
   }
+  /** The message Claude Code logs when a plan limit stops it. */
+  limit(ts: string, resetsAt: string, type = 'five_hour'): this {
+    this.lines.push(JSON.stringify({
+      ...this.base(ts),
+      type: 'assistant',
+      isApiErrorMessage: true,
+      error: 'rate_limit',
+      quotaLimits: { status: 'rejected', resetsAt: Date.parse(resetsAt) / 1000, rateLimitType: type },
+      message: { id: `limit-${ts}`, model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your limit" }], usage: { input_tokens: 0, output_tokens: 0 } },
+    }));
+    return this;
+  }
   noise(ts: string): this {
     this.lines.push(JSON.stringify({ ...this.base(ts), type: 'attachment', attachment: { x: 1 } }));
     this.lines.push('{"type":"assistant", broken json');

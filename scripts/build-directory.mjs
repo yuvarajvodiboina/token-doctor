@@ -13,7 +13,7 @@ fs.mkdirSync(out, { recursive: true });
 if (fs.readdirSync(out).some((f) => f !== '.git')) throw new Error(`${out} is not empty`);
 
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'directory/.claude-plugin/plugin.json'), 'utf8'));
-for (const f of ['.claude-plugin/plugin.json', 'hooks/hooks.json', 'skills/report/SKILL.md', 'skills/open/SKILL.md', 'README.md']) {
+for (const f of ['.claude-plugin/plugin.json', 'hooks/hooks.json', 'skills/report/SKILL.md', 'skills/open/SKILL.md', 'skills/limit/SKILL.md', 'README.md']) {
   fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true });
   fs.copyFileSync(path.join(root, 'directory', f), path.join(out, f));
 }
