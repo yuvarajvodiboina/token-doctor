@@ -1,0 +1,14 @@
+{
+  "name": "token-doctor",
+  "displayName": "Token Doctor",
+  "version": "0.4.1",
+  "description": "See why Claude Code uses up your tokens or usage limits: a ranked report of the causes with a fix for each, and a warning when a message re-sends an expired cache. Reads your local Claude Code logs; the plugin makes no network requests.",
+  "author": {
+    "name": "Yuvaraj Vodiboina",
+    "url": "https://github.com/yuvarajvodiboina"
+  },
+  "homepage": "https://github.com/yuvarajvodiboina/token-doctor",
+  "repository": "https://github.com/yuvarajvodiboina/token-doctor",
+  "license": "MIT",
+  "keywords": ["tokens", "usage", "usage-limits", "prompt-caching", "cost", "claude-code"]
+}
