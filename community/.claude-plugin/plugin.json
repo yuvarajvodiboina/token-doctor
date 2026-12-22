@@ -10,5 +10,15 @@
   "homepage": "https://github.com/yuvarajvodiboina/token-doctor",
   "repository": "https://github.com/yuvarajvodiboina/token-doctor",
   "license": "MIT",
-  "keywords": ["tokens", "usage", "usage-limits", "prompt-caching", "cost", "claude-code"]
+  "privacyPolicyUrl": "https://github.com/yuvarajvodiboina/token-doctor/blob/main/community/README.md#privacy",
+  "documentationUrl": "https://github.com/yuvarajvodiboina/token-doctor/blob/main/community/README.md",
+  "supportUrl": "https://github.com/yuvarajvodiboina/token-doctor/issues",
+  "keywords": [
+    "tokens",
+    "usage",
+    "usage-limits",
+    "prompt-caching",
+    "cost",
+    "claude-code"
+  ]
 }
