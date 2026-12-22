@@ -2,6 +2,19 @@
 
 Find out **why** your AI coding agent burns tokens, and what to change.
 
+```bash
+npx token-doctor
+```
+
+Or inside Claude Code, as a [plugin](#claude-code-plugin):
+
+```
+/plugin marketplace add yuvarajvodiboina/token-doctor
+/plugin install token-doctor@token-doctor
+```
+
+Free, open source, and fully local: nothing is sent anywhere.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuvarajvodiboina/token-doctor/main/docs/report-dark.png">
