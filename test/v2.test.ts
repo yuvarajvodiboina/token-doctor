@@ -968,7 +968,7 @@ test('the community edition holds only text and an icon, and asks for nothing up
   const skill = fs.readFileSync(path.join(root, 'skills/report/SKILL.md'), 'utf8');
   assert.doesNotMatch(skill, /^allowed-tools|!`|\bnpx\b|npm install/m);
   // The command it gives Claude must be one the tool accepts.
-  const args = skill.match(/^token-doctor (.*)$/m)![1]!.split(' ');
+  const args = skill.match(/^token-doctor (--.*)$/m)![1]!.split(' ');
   const r = spawnSync(process.execPath, [CLI, ...args, '--dir', tempDir(), '--codex-dir', tempDir(), '--gemini-dir', tempDir()], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
 });
