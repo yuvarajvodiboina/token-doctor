@@ -13,12 +13,18 @@ export const WEEK = 7 * 24 * HOUR;
 /** Length of the window a limit counts, or undefined for limits without one (monthly spend). */
 export const windowLength = (type: string): number | undefined => (type === 'five_hour' ? 5 * HOUR : /^seven_day(_|$)/.test(type) ? WEEK : undefined);
 
+/** The model a weekly limit is for. Other endings (seven_day_overage_included) count every model. */
+const modelOf = (type: string): string | undefined => /^seven_day_(opus|sonnet|haiku|fable|mythos)$/.exec(type)?.[1];
+
 /** "5-hour", "weekly", "weekly Opus". */
 export function limitName(type: string): string {
   if (type === 'five_hour') return '5-hour';
-  const model = clean(type.replace(/^seven_day_?/, '').replaceAll('_', ' '));
+  const model = modelOf(type);
   return model ? `weekly ${model[0]!.toUpperCase()}${model.slice(1)}` : 'weekly';
 }
+
+/** Calls after a limit that show it was lifted, rather than replies that were still on their way. */
+const LIFTED = 10;
 
 /** Each limit once, at the first message that ran into it, oldest first. */
 export function limitHits(chains: Chain[], sinceMs = 0): LimitHit[] {
@@ -30,8 +36,18 @@ export function limitHits(chains: Chain[], sinceMs = 0): LimitHit[] {
     })
     .sort((a, b) => a.ts - b.ts);
   const out: LimitHit[] = [];
-  // Every open session logs its own message, and resumed sessions copy them.
-  for (const h of all) if (!out.some((x) => x.type === h.type && Math.abs(x.resetsAt - h.resetsAt) < HOUR / 2)) out.push(h);
+  for (const h of all) {
+    // Every open session logs its own message, and resumed sessions copy them. But after real use
+    // in between, the limit was raised (a bigger plan, extra usage) and this is a new hit.
+    const before = out.findLast((x) => x.type === h.type && Math.abs(x.resetsAt - h.resetsAt) < HOUR / 2);
+    if (before) {
+      const model = modelOf(h.type) ?? '';
+      let used = 0;
+      if (h.ts > before.ts) for (const ch of chains) for (const c of ch.calls) if (!c.duplicate && c.ts > before.ts && c.ts <= h.ts && c.model.includes(model)) used++;
+      if (used < LIFTED) continue;
+    }
+    out.push(h);
+  }
   return out;
 }
 
@@ -48,6 +64,7 @@ export interface LimitReport {
   /** Usage logged from the start of the window to the limit, at API list prices. */
   costUsd: number;
   unpricedCalls: number;
+  unpricedModels: string[];
   /** What the usage paid for. */
   parts: { reread: number; sent: number; replies: number };
   models: Array<{ model: string; costUsd: number }>;
@@ -59,7 +76,7 @@ export interface LimitReport {
   extraMs: number;
   /** Without the waste, the window would have reset first. */
   avoidable: boolean;
-  /** Usage normally logged before this kind of limit is hit: the median of the others. */
+  /** Usage normally logged before this kind of limit is hit on these models: the median of the others. */
   typicalUsd?: number;
 }
 
@@ -67,14 +84,25 @@ export interface LimitReport {
 function counter(h: LimitHit, chains: Chain[]): (c: Call) => boolean {
   const from = h.resetsAt - windowLength(h.type)!;
   const inside = (c: Call): boolean => c.ts >= from && c.ts <= h.ts;
-  const model = h.type.replace(/^(five_hour|seven_day)_?/, '');
-  const ofModel = (c: Call): boolean => c.model.includes(model);
+  const model = modelOf(h.type);
+  const ofModel = (c: Call): boolean => c.model.includes(model ?? '');
   if (!model || !chains.some((ch) => ch.calls.some((c) => inside(c) && ofModel(c)))) return inside;
   return (c) => inside(c) && ofModel(c);
 }
 
-const usageOf = (chains: Chain[], counts: (c: Call) => boolean): number =>
-  chains.reduce((t, ch) => t + ch.calls.reduce((s, c) => (c.duplicate || !counts(c) ? s : s + (callCost(c) ?? 0)), 0), 0);
+/** Usage per model. */
+function usageOf(chains: Chain[], counts: (c: Call) => boolean): Map<string, number> {
+  const by = new Map<string, number>();
+  for (const ch of chains) for (const c of ch.calls) if (!c.duplicate && counts(c)) by.set(c.model, (by.get(c.model) ?? 0) + (callCost(c) ?? 0));
+  return by;
+}
+const total = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
+
+/** How much of two windows' usage was split over models the same way, from 0 to 1. */
+function sameMix(a: Map<string, number>, b: Map<string, number>): number {
+  const [ta, tb] = [total(a), total(b)];
+  return ta && tb ? [...a].reduce((s, [m, x]) => s + Math.min(x / ta, (b.get(m) ?? 0) / tb), 0) : 0;
+}
 
 /** Fewer than this many other limits say little about what is normal. */
 const MIN_OTHERS = 3;
@@ -96,6 +124,7 @@ export async function limitReport(col: Collected, hit: LimitHit, hits: LimitHit[
     calls: 0,
     costUsd: 0,
     unpricedCalls: 0,
+    unpricedModels: [],
     parts: { reread: 0, sent: 0, replies: 0 },
     models: [],
     subagentsUsd: 0,
@@ -126,6 +155,7 @@ export async function limitReport(col: Collected, hit: LimitHit, hits: LimitHit[
       row.maxContext = Math.max(row.maxContext, contextSize(c));
       if (cost === undefined || !rates) {
         r.unpricedCalls++;
+        if (!r.unpricedModels.includes(c.model)) r.unpricedModels.push(c.model);
         continue;
       }
       const reread = c.cacheRead * rates.cacheRead;
@@ -156,10 +186,13 @@ export async function limitReport(col: Collected, hit: LimitHit, hits: LimitHit[
   r.models = [...models].map(([model, costUsd]) => ({ model, costUsd })).sort((a, b) => b.costUsd - a.costUsd);
   r.sessions = [...sessions.values()].sort((a, b) => b.costUsd - a.costUsd);
 
+  // Some models use up a limit faster than their price suggests (seen with Fable in real logs), so
+  // only windows with much the same mix of models can be compared.
   const others = hits
     .filter((h) => h !== hit && h.type === hit.type)
     .map((h) => usageOf(chains, counter(h, chains)))
-    .filter((x) => x > 0)
+    .filter((m) => sameMix(models, m) >= 0.8)
+    .map(total)
     .sort((a, b) => a - b);
   if (others.length >= MIN_OTHERS) {
     const mid = others.length >> 1;
@@ -192,6 +225,11 @@ const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() ==
 const clock = (ms: number, ref: number): string =>
   sameDay(ms, ref) ? new Date(ms).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : when(ms);
 
+const span = (from: number, to: number, ref: number): string => {
+  const [a, b] = [clock(from, ref), clock(to, ref)];
+  return a === b ? a : `${a} – ${b}`;
+};
+
 export interface LimitRenderOptions {
   style: Style;
   /** "in the last 30d". */
@@ -207,29 +245,35 @@ export function renderLimit(r: LimitReport, o: LimitRenderOptions): string {
   const of = (n: number): string => share(r.costUsd ? n / r.costUsd : 0);
   L.push(S.bold('Token Doctor') + S.dim(` · what used up your ${r.name} limit`));
   L.push(`Hit ${S.bold(when(r.hitTs))} · ${duration(r.hitTs - r.fromMs)} into a window that opened ${clock(r.fromMs, r.hitTs)} · ${r.resetsAt > Date.now() ? 'resets' : 'reset'} ${clock(r.resetsAt, r.hitTs)}`);
+  if (r.calls && !r.costUsd) {
+    L.push('');
+    L.push(`${r.calls} turn${r.calls === 1 ? '' : 's'} logged in that window, all on models token-doctor has no price for (${clean(r.unpricedModels.join(', '))}), so it can't weigh them. A newer version of token-doctor may know them.`);
+    return L.join('\n') + '\n';
+  }
   if (!r.costUsd) {
     L.push('');
     L.push('No Claude Code use is logged on this computer in that window, so something else used the limit: Claude chat, another computer, or Claude Code on the web.');
     return L.join('\n') + '\n';
   }
-  L.push(S.dim(`100% below = the Claude Code use logged on this computer in that window${r.unpricedCalls ? ` (${r.unpricedCalls} calls on models without a known price left out)` : ''}`));
+  L.push(S.dim(`100% below = the Claude Code use logged on this computer in that window, not your plan's limit${r.unpricedCalls ? ` (${r.unpricedCalls} calls on models without a known price left out: ${clean(r.unpricedModels.join(', '))})` : ''}`));
 
   L.push('');
   L.push(S.bold('Where it went'));
   for (const s of r.sessions.filter((x) => x.costUsd > 0).slice(0, 3)) {
-    L.push(`  ${of(s.costUsd).padStart(4)}  ${clean(tail(s.project, 1)) || 'unknown project'} ${S.dim(`· ${clock(s.firstTs, r.hitTs)} – ${clock(s.lastTs, r.hitTs)} · ${s.calls} turns · up to ${tokens(s.maxContext)} tokens of context`)}`);
+    L.push(`  ${of(s.costUsd).padStart(4)}  ${clean(tail(s.project, 1)) || 'unknown project'} ${S.dim(`· ${span(s.firstTs, s.lastTs, r.hitTs)} · ${s.calls} turn${s.calls === 1 ? '' : 's'} · up to ${tokens(s.maxContext)} tokens of context`)}`);
   }
   const more = r.sessions.filter((x) => x.costUsd > 0).slice(3);
   if (more.length) L.push(`  ${of(more.reduce((t, s) => t + s.costUsd, 0)).padStart(4)}  ${more.length} other session${more.length === 1 ? '' : 's'}`);
   L.push(`  By type: ${of(r.parts.reread)} re-reading the conversation on each turn · ${of(r.parts.sent)} new or re-sent content · ${of(r.parts.replies)} Claude's replies`);
   if (r.models.length > 1) L.push(`  By model: ${r.models.slice(0, 4).map((m) => `${clean(m.model)} ${of(m.costUsd)}`).join(' · ')}`);
+  if (r.models.length > 1 && r.models[1]!.costUsd >= 0.1 * r.costUsd) L.push(S.dim('  (Some models use up a limit faster than their price suggests, so shares between models are rough.)'));
   if (r.subagentsUsd > 0.05 * r.costUsd) L.push(`  Subagents: ${of(r.subagentsUsd)}`);
 
   if (openedElsewhere(r) || elsewhere(r)) {
     L.push('');
-    L.push(S.yellow(S.bold('Something else probably used this limit too')));
+    L.push(S.yellow(S.bold(`Something else ${openedElsewhere(r) ? 'probably' : 'may have'} used this limit too`)));
     if (openedElsewhere(r)) L.push(`  The window opened ${duration(r.firstTs - r.fromMs)} before the first Claude Code use logged here.`);
-    if (elsewhere(r)) L.push(`  You logged about ${share(r.costUsd / r.typicalUsd!)} of what you usually log before hitting this limit.`);
+    if (elsewhere(r)) L.push(`  You logged about ${share(r.costUsd / r.typicalUsd!)} of what you usually log before hitting this limit. That also happens if your plan or its limits changed.`);
     L.push('  Claude chat, Claude Code on the web and other computers share the limit, and this report cannot see them.');
   }
 
@@ -237,7 +281,7 @@ export function renderLimit(r: LimitReport, o: LimitRenderOptions): string {
   const shown = r.groups.filter((g) => g.costUsd >= 0.01 * r.costUsd).slice(0, 4);
   if (!shown.length) L.push(S.green('Almost none of it was avoidable waste: this was real work.'));
   else {
-    L.push(S.yellow(S.bold('Avoidable')) + `  ${S.bold(of(r.wasteUsd))} of it`);
+    L.push(S.yellow(S.bold('Avoidable')) + `  ${S.bold(of(r.wasteUsd))} of what you used`);
     for (const g of shown) {
       const d = describe(g);
       L.push(`  ${S.yellow(of(g.costUsd).padStart(4))}  ${S.bold(d.title)} ${S.dim(`· ${g.count}×`)}`);

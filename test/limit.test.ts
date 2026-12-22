@@ -116,6 +116,7 @@ test('a weekly limit of one model counts only that model', async () => {
   assert.equal(r.name, 'weekly Opus');
   assert.deepEqual(r.models.map((m) => m.model), ['claude-opus-5-5']);
   assert.equal(limitName('seven_day'), 'weekly');
+  assert.equal(limitName('seven_day_overage_included'), 'weekly');
 });
 
 test('much less use than usual before a limit points to use elsewhere', async () => {
@@ -134,6 +135,40 @@ test('much less use than usual before a limit points to use elsewhere', async ()
   const normal = await run(dir, { back: 1 });
   assert.equal(elsewhere(normal.r), false);
   assert.doesNotMatch(show(normal), /Something else/);
+});
+
+test('windows on other models say nothing about what is usual', async () => {
+  const dir = tempDir();
+  const t = new Transcript('a', '/w/app');
+  for (const day of ['04', '05', '06', '07']) t.assistant(`o${day}`, at('10:02', day), { write: 100_000 }).compact(at('11:40', day)).limit(at('12:00', day), at('15:00', day));
+  t.assistant('f08', at('10:02', '08'), { write: 20_000 }, { model: 'claude-fable-5-2' }).limit(at('12:00', '08'), at('15:00', '08'));
+  write(dir, 'p/a.jsonl', t);
+  const { r } = await run(dir);
+  assert.equal(r.typicalUsd, undefined);
+  assert.equal(elsewhere(r), false);
+});
+
+test('a limit hit again after it was raised is its own hit; replies still arriving are not', async () => {
+  const dir = tempDir();
+  const t = new Transcript('a', '/w/app').assistant('a0', at('10:05'), { write: 50_000 }).limit(at('11:00'), at('15:00'));
+  for (let i = 0; i < 3; i++) t.assistant(`late${i}`, at(`11:0${i + 1}`), { read: 50_000 });
+  t.limit(at('11:10'), at('15:00'));
+  write(dir, 'p/a.jsonl', t);
+  assert.equal((await run(dir)).hits.length, 1);
+  for (let i = 10; i < 30; i++) t.assistant(`more${i}`, at(`12:${i}`), { read: 50_000 });
+  t.limit(at('13:00'), at('15:00')).limit(at('13:20'), at('15:00'));
+  write(dir, 'p/a.jsonl', t);
+  const { hits, r } = await run(dir);
+  assert.deepEqual(hits.map((h) => new Date(h.ts).toISOString().slice(11, 16)), ['11:00', '13:00']);
+  assert.equal(r.calls, 24, 'the whole window counts');
+});
+
+test('use on models without a price is not called no use', async () => {
+  const dir = tempDir();
+  write(dir, 'p/a.jsonl', new Transcript('a', '/w/app').assistant('n', at('10:05'), { write: 50_000 }, { model: 'claude-new-9' }).limit(at('12:00'), at('15:00')));
+  const text = show(await run(dir));
+  assert.match(text, /1 turn logged in that window, all on models token-doctor has no price for \(claude-new-9\)/);
+  assert.doesNotMatch(text, /No Claude Code use/);
 });
 
 test('limit times read well', () => {

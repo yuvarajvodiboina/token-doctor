@@ -12,6 +12,8 @@ Without the tool, Claude gives you general advice on the usual causes and says t
 
 It is made for Claude Code, where Claude can run the tool on your computer.
 
+While a limit is stopping you, Claude can't answer. Ask once the limit has reset, or run the tool in your own terminal.
+
 ## Examples
 
 - "Why did I hit my limit so fast?" Claude looks at the exact window of the limit you just hit: what used it up, how much was avoidable, and about how much longer it would have lasted.

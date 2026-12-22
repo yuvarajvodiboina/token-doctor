@@ -18,6 +18,8 @@ The report commands take `--since 7d` (or `24h`, `2w`, `2026-12-01`), `--project
 
 A hook also warns you when a session's prompt cache has expired and your message re-sends the whole conversation at full price. It speaks once per pause, only for large conversations, and never stops a message.
 
+While a limit is stopping you, Claude can't answer: `/token-doctor:limit` works once the limit has reset.
+
 ## Examples
 
 - "Why did I hit my limit so fast?" Claude looks at the exact window of the limit you just hit and explains what used it up.

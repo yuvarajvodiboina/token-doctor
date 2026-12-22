@@ -80,7 +80,7 @@ Shares are weighted by API list prices, the closest public guide to how plan lim
 $ npx token-doctor limit
 Token Doctor · what used up your 5-hour limit
 Hit Dec 11, 15:40 · 2h 40m into a window that opened 13:00 · reset 18:00
-100% below = the Claude Code use logged on this computer in that window
+100% below = the Claude Code use logged on this computer in that window, not your plan's limit
 
 Where it went
    41%  web-app · 14:10 – 15:40 · 96 turns · up to 310.2k tokens of context
@@ -88,7 +88,7 @@ Where it went
    24%  3 other sessions
   By type: 46% re-reading the conversation on each turn · 41% new or re-sent content · 13% Claude's replies
 
-Avoidable  30% of it
+Avoidable  30% of what you used
    24%  Cache expired while idle · 3×
         - 14:10 · web-app · 270.0k tokens rewritten after a 15 hour pause · 11%
         Fix: After a long break, start a new session for the next task instead of continuing a long one.
@@ -99,7 +99,9 @@ Without that, at the same pace, the limit would have lasted about 1h 7m longer.
 
 <sub>Example output with illustrative numbers.</sub>
 
-It also says when something else probably used the limit too (Claude chat, another computer): when the window opened well before your first Claude Code turn, or when you logged much less than you usually do before hitting it. `--weekly` looks at the weekly limit, `--back 1` at the one before.
+It also says when something else may have used the limit too (Claude chat, another computer): when the window opened well before your first Claude Code turn, or when you logged much less than you usually do before hitting it. `--weekly` looks at the weekly limit, `--back 1` at the one before.
+
+While a limit is stopping you, Claude can't answer, so run it in a terminal; `/token-doctor:limit` in the [plugin](#claude-code-plugin) works again once the limit has reset.
 
 ### Where you see the results
 
@@ -179,7 +181,7 @@ Explains one Claude Code plan limit. Claude Code logs each limit with its reset 
 
 - Only use inside the window counts, up to the moment of the limit. A large output that arrived earlier counts only for the turns it was carried through inside the window.
 - "How much longer" is an estimate: the avoidable share, at the pace of the rest of the window.
-- "What you usually log" is the median of your other limits of the same kind, and needs at least three.
+- "What you usually log" is the median of your other limits of the same kind with much the same mix of models, and needs at least three. Some models seem to use up a limit faster than their price suggests, so windows on different models aren't compared.
 - Use on other devices, in Claude chat or in Claude Code on the web is not in these logs, so shares are of what this computer logged, never of the plan's limit itself.
 
 ### `token-doctor fix`

@@ -17,6 +17,7 @@ token-doctor limit
 
 - It explains the latest limit. Add `--weekly` for the weekly one, `--back 1` for the one before, and `--redact` to hide names.
 - If it answers `Unknown command "limit"`, the installed version is older than 0.5.0: say in one line that updating token-doctor adds this, and run the general report below with `--since 24h` instead.
+- It looks back 30 days; `--since 90d` looks further.
 - If it finds no limit, say so and run the general report.
 
 **For anything else**, run this, adding the options the user gave:
