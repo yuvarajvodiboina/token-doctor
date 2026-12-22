@@ -217,6 +217,8 @@ npm run build      # emits dist/ for publishing
 node src/cli.ts --since 7d
 ```
 
+`node scripts/build-directory.mjs <folder>` builds the smaller edition for Anthropic's plugin directory from `directory/` and `src/plugin.ts`: the report and the warning only, for Claude Code only, without `fix`. The directory reads it from the `claude-directory` branch.
+
 `test/golden.test.ts` runs fixed logs for all three agents (`test/fixtures/golden`) through every output and compares the result with the files in `test/golden/`. After a change that is meant to alter the output, check the numbers, then refresh them with `UPDATE_GOLDEN=1 npm test`.
 
 The README screenshots come from made-up logs: `node test/demo-make.ts <dir>` writes a week of them, and its header shows the command that renders the report.

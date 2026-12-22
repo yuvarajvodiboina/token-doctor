@@ -682,7 +682,8 @@ test('hook: quiet unless both the token and the dollar thresholds are met; uses 
 
 // ---------- subscription mode
 
-import { amount, detectPlan, planOf, share, usd } from '../src/units.ts';
+import { detectPlan, planOf } from '../src/plan.ts';
+import { amount, share, usd } from '../src/units.ts';
 
 test('amounts read well: dollars with separators, shares with sensible precision', () => {
   assert.equal(usd(1825.4), '$1,825');
@@ -743,9 +744,9 @@ test('--plan switches the unit, rejects unknown values, and JSON says which plan
 
 test('fix adds no hook when the token-doctor plugin is enabled, since the plugin brings its own', async () => {
   const a = await emptyAnalysis();
-  const files: fix.Files = { settings: { enabledPlugins: { [fix.PLUGIN_ID]: true } }, claudeMd: '' };
+  const files: fix.Files = { settings: { enabledPlugins: { 'token-doctor@token-doctor': true } }, claudeMd: '' };
   assert.ok(!fix.plan(a, files, 'token-doctor hook', false).some((c) => c.id === 'hook'));
-  const off: fix.Files = { settings: { enabledPlugins: { [fix.PLUGIN_ID]: false } }, claudeMd: '' };
+  const off: fix.Files = { settings: { enabledPlugins: { 'token-doctor@token-doctor': false } }, claudeMd: '' };
   assert.ok(fix.plan(a, off, 'token-doctor hook', false).some((c) => c.id === 'hook'));
 });
 
@@ -818,7 +819,7 @@ test('fix --uninstall also removes the hook memory, unless the plugin still runs
   const un = () => spawnSync(process.execPath, [CLI, 'fix', '--uninstall', '--yes'], { env, encoding: 'utf8' });
   fs.mkdirSync(path.dirname(state));
   fs.writeFileSync(state, '{}');
-  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { [fix.PLUGIN_ID]: true } }));
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { 'token-doctor@token-doctor': true } }));
   assert.match(un().stdout, /Nothing to remove/);
   assert.ok(fs.existsSync(state), 'kept while the plugin is enabled');
   fs.writeFileSync(path.join(home, 'settings.json'), '{}');
@@ -838,7 +839,6 @@ test('plugin files agree with the package: version, hook command and pre-approve
   const market = JSON.parse(read('.claude-plugin/marketplace.json'));
   assert.equal(plugin.version, pkg.version);
   assert.equal(market.plugins[0].name, plugin.name);
-  assert.equal(`${market.name}`, fix.PLUGIN_ID.split('@')[1]);
   assert.equal(market.plugins[0].source.package, pkg.name);
   assert.equal(market.plugins[0].source.version, `^${pkg.version}`);
   for (const f of ['.claude-plugin/plugin.json', 'skills', 'hooks', 'dist']) assert.ok(pkg.files.includes(f), `package.json files must ship ${f}`);
@@ -868,7 +868,7 @@ test('with the plugin on, fix offers to remove an older settings hook, which wou
   const a = await emptyAnalysis();
   const before: fix.Files = {
     settings: {
-      enabledPlugins: { [fix.PLUGIN_ID]: true },
+      enabledPlugins: { 'token-doctor@token-doctor': true },
       hooks: { ...fix.hookEntries('npx -y token-doctor@0.2.0 hook', false), Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] },
     },
     claudeMd: '',
@@ -921,4 +921,42 @@ test('fix --plugin treats the plugin as present: an older settings hook is offer
   assert.match(out, /names: 1 hook_remove\)/);
   const plain = execFileSync(process.execPath, [CLI, 'fix', '--dry-run', '--dir', tempDir()], { env, encoding: 'utf8' });
   assert.match(plain, /names: 1 hook\)/, 'outside the plugin, the old hook is updated');
+});
+
+test('the directory edition ships only the report and the warning, and its files keep to the directory rules', () => {
+  const root = path.join(import.meta.dirname, '..');
+  const out = path.join(tempDir(), 'edition');
+  execFileSync(process.execPath, [path.join(root, 'scripts/build-directory.mjs'), out], { encoding: 'utf8' });
+  const files = (fs.readdirSync(out, { recursive: true }) as string[]).map((f) => f.replaceAll('\\', '/')).filter((f) => fs.statSync(path.join(out, f)).isFile());
+  for (const f of ['.claude-plugin/plugin.json', 'README.md', 'LICENSE', 'dist/plugin.js', 'hooks/hooks.json', 'skills/report/SKILL.md', 'skills/open/SKILL.md']) assert.ok(files.includes(f), f);
+  // Settings editing, other agents' logs and logins, and the command line stay out.
+  for (const f of files) assert.doesNotMatch(f, /fix|codex|gemini|plan\.js|cli\.js|node_modules|lock/, f);
+  const read = (f: string) => fs.readFileSync(path.join(out, f), 'utf8');
+  for (const f of files) {
+    assert.doesNotMatch(read(f), /\bnpx (-y )?token-doctor|auth\.json|node:https?|node:net|\bfetch\(/, `${f}: no launcher, other login files or network code`);
+    assert.ok(fs.statSync(path.join(out, f)).size < 256 * 1024, f);
+  }
+  for (const f of ['skills/report/SKILL.md', 'skills/open/SKILL.md', 'hooks/hooks.json']) {
+    assert.ok(read(f).includes('${CLAUDE_PLUGIN_ROOT}/dist/plugin.js'), f);
+    assert.ok(!read(f).includes('..'), `${f}: paths must not climb`);
+  }
+  assert.equal(JSON.parse(read('package.json')).version, JSON.parse(read('.claude-plugin/plugin.json')).version);
+});
+
+test('directory plugin: report and open read only Claude Code logs, refuse other options, and write one private page', () => {
+  const home = tempDir();
+  const plugin = path.join(import.meta.dirname, '..', 'src', 'plugin.ts');
+  const run = (...args: string[]) => spawnSync(process.execPath, [plugin, ...args], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: home, PATH: '', Path: '' } });
+  assert.match(run('report').stdout, /^No Claude Code activity found in the last 30d\.\nTry --since 90d\.\n$/);
+  for (const bad of [['report', '--out', 'x'], ['report', '--dir', '/'], ['report', '--plan', 'free'], ['fix'], []]) assert.equal(run(...bad).status, 2, bad.join(' '));
+  assert.equal(fs.existsSync(path.join(home, 'token-doctor')), false, 'report writes nothing');
+  assert.equal(run('open', '--since', '7d').status, 0);
+  const page = path.join(home, 'token-doctor', 'report.html');
+  assert.match(fs.readFileSync(page, 'utf8'), /\/token-doctor:open/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(page).mode & 0o777, 0o600);
+});
+
+test('fix treats a token-doctor plugin from any marketplace as the plugin', () => {
+  assert.equal(fix.pluginEnabled({ enabledPlugins: { 'token-doctor@claude-plugins-community': true } }), true);
+  assert.equal(fix.pluginEnabled({ enabledPlugins: { 'token-doctor@x': false, 'other@token-doctor': true } }), false);
 });

@@ -2,7 +2,7 @@
 // (exec form, ${CLAUDE_PLUGIN_ROOT} filled in, the event JSON on stdin, no shell) and each
 // command's injected line. Plain JavaScript, so it also runs on Node versions older than the
 // one the package asks for.
-// Usage: node test/plugin-smoke.mjs <unpacked package root>
+// Usage: node test/plugin-smoke.mjs <unpacked package root, or a scripts/build-directory.mjs folder>
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,8 +12,9 @@ import assert from 'node:assert/strict';
 const root = path.resolve(process.argv[2] ?? '.');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-smoke-'));
 const home = path.join(tmp, 'home');
-const logs = path.join(tmp, 'logs');
-fs.mkdirSync(home);
+const logs = path.join(home, 'projects');
+// The edition for Anthropic's directory has its own entry point, which takes no log folders.
+const directory = fs.existsSync(path.join(root, 'dist', 'plugin.js')) && !fs.existsSync(path.join(root, 'dist', 'cli.js'));
 fs.mkdirSync(path.join(logs, 'proj'), { recursive: true });
 
 // A session whose last turn was two hours ago, with a 400k-token cached context.
@@ -63,17 +64,20 @@ fs.rmSync(path.join(home, 'settings.json'));
 for (const name of fs.readdirSync(path.join(root, 'skills'))) {
   const skillDir = path.join(root, 'skills', name);
   const text = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
-  const cmd = text.match(/^!`node "\$\{CLAUDE_SKILL_DIR\}(\/[^"]+)" (.*)`$/m);
+  const cmd = text.match(/^!`node "(\$\{CLAUDE_(?:SKILL_DIR|PLUGIN_ROOT)\}\/[^"]+)" (.*)`$/m);
   assert.ok(cmd, `${name}: injected command`);
-  const script = path.join(skillDir, cmd[1]);
+  const script = path.normalize(fill(cmd[1]).replace('${CLAUDE_SKILL_DIR}', skillDir));
   let args = cmd[2].replace(' $ARGUMENTS', '').split(' ');
-  if (name === 'open') args = args.filter((a) => a !== '--open').concat('--html'); // no browser in CI
-  args.push('--dir', logs, '--codex-dir', path.join(tmp, 'none'), '--gemini-dir', path.join(tmp, 'none'));
-  const r = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
+  if (!directory) {
+    if (name === 'open') args = args.filter((a) => a !== '--open').concat('--html'); // no browser in CI
+    args.push('--dir', logs, '--codex-dir', path.join(tmp, 'none'), '--gemini-dir', path.join(tmp, 'none'));
+  }
+  const r = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...env, TMPDIR: tmp, TEMP: tmp, TMP: tmp, ...(directory ? { PATH: '', Path: '' } : {}) } }); // no PATH, no browser
   assert.equal(r.status, 0, `${name} exit ${r.status}: ${r.stderr}`);
   assert.ok(r.stdout.length > 0, name);
   console.log(`ok command ${name}: ${r.stdout.split('\n')[0].slice(0, 70)}`);
 }
-assert.ok(fs.existsSync(path.join(tmp, 'token-doctor-report.html')), 'open writes its report to the temp folder');
+const page = directory ? path.join(home, 'token-doctor', 'report.html') : path.join(tmp, 'token-doctor-report.html');
+assert.match(fs.readFileSync(page, 'utf8'), /<html/, 'open writes its report');
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`plugin smoke test passed on ${process.platform}, Node ${process.version}`);

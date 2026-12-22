@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Agent } from './types.ts';
 
 /**
  * How amounts are shown. On the API every token is billed, so dollars are the right unit. On a
@@ -35,7 +34,7 @@ export function share(x: number): string {
 export const amount = (usdValue: number, u: Units): string =>
   u.plan === 'api' ? usd(usdValue) : share(u.totalUsd ? usdValue / u.totalUsd : 0);
 
-const readJson = (file: string): any => {
+export const readJson = (file: string): any => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -44,34 +43,13 @@ const readJson = (file: string): any => {
 };
 
 /**
- * Whether an agent runs on a subscription, from its local login files. Only the presence of a
- * field is checked: no token or account detail is read into the report.
+ * Whether Claude Code runs on a subscription. Only the presence of a field or variable is
+ * checked: no key, token or account detail is read into the report.
  */
-export function planOf(agent: Agent, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): Plan | undefined {
-  switch (agent) {
-    case 'claude': {
-      if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX) return 'api';
-      const file = env.CLAUDE_CONFIG_DIR ? path.join(env.CLAUDE_CONFIG_DIR, '.claude.json') : path.join(home, '.claude.json');
-      const j = readJson(file);
-      if (!j || typeof j !== 'object') return undefined;
-      return j.oauthAccount ? 'subscription' : undefined;
-    }
-    case 'codex': {
-      const j = readJson(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'auth.json'));
-      if (!j || typeof j !== 'object') return undefined;
-      return j.auth_mode === 'chatgpt' ? 'subscription' : j.auth_mode === 'apikey' ? 'api' : undefined;
-    }
-    case 'gemini': {
-      if (env.GEMINI_API_KEY) return 'api';
-      const j = readJson(path.join(home, '.gemini', 'settings.json'));
-      const t = j?.security?.auth?.selectedType ?? j?.selectedAuthType;
-      return t === 'oauth-personal' ? 'subscription' : typeof t === 'string' ? 'api' : undefined;
-    }
-  }
-}
-
-/** The plan of the agent with the most usage in the report; API when it cannot be told. */
-export function detectPlan(byAgent: Partial<Record<Agent, { costUsd: number }>>, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): Plan {
-  const main = (Object.entries(byAgent) as [Agent, { costUsd: number }][]).sort((a, b) => b[1].costUsd - a[1].costUsd)[0];
-  return (main && planOf(main[0], env, home)) ?? 'api';
+export function claudePlan(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): Plan | undefined {
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX) return 'api';
+  const file = env.CLAUDE_CONFIG_DIR ? path.join(env.CLAUDE_CONFIG_DIR, '.claude.json') : path.join(home, '.claude.json');
+  const j = readJson(file);
+  if (!j || typeof j !== 'object') return undefined;
+  return j.oauthAccount ? 'subscription' : undefined;
 }

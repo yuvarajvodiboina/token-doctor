@@ -1,4 +1,4 @@
-import type { Analysis, Group } from './analyze.ts';
+import type { Analysis, Group } from './core.ts';
 import { change, type Comparison } from './compare.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
 import { API, amount, share, usd, type Units } from './units.ts';
@@ -136,6 +136,8 @@ export interface RenderOptions {
   units?: Units;
   /** Whether the plan was detected rather than given with --plan, for the footer. */
   planDetected?: boolean;
+  /** Run from the directory plugin, which has commands instead of a command line. */
+  plugin?: boolean;
 }
 
 export function render(a: Analysis, o: RenderOptions): string {
@@ -143,7 +145,7 @@ export function render(a: Analysis, o: RenderOptions): string {
   const s = a.summary;
   const L: string[] = [];
   if (!s.calls) {
-    return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}.\nTry --since 90d, or --dir, --codex-dir or --gemini-dir if your logs are elsewhere.\n`;
+    return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}.\nTry --since 90d${o.plugin ? '' : ', or --dir, --codex-dir or --gemini-dir if your logs are elsewhere'}.\n`;
   }
   const u: Units = { ...(o.units ?? API), totalUsd: s.costUsd };
   const sub = u.plan === 'subscription';
@@ -212,6 +214,7 @@ export function render(a: Analysis, o: RenderOptions): string {
         : `Costs are at API list prices.${o.planDetected ? ' On a Claude, ChatGPT or Google subscription, --plan subscription shows shares of your usage instead.' : ''}`,
     ),
   );
+  if (o.plugin) return L.join('\n') + '\n';
   L.push('');
   L.push(S.bold('Next steps'));
   if (agents.includes('claude')) L.push(`  ${S.green('token-doctor fix')}        apply these fixes to Claude Code (asks before each change)`);

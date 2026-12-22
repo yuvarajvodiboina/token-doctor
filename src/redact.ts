@@ -1,4 +1,4 @@
-import type { Analysis } from './analyze.ts';
+import type { Analysis } from './core.ts';
 
 /**
  * A copy of the analysis that is safe to share: project folders become "project 1", "project 2"…

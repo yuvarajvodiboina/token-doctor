@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Analysis, Day, Group } from './analyze.ts';
+import type { Analysis, Day, Group } from './core.ts';
 import { change, type Comparison, wasteOf } from './compare.ts';
 import { clean, describe, tail, tokens, usd } from './report.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
@@ -129,6 +129,8 @@ function contributors(g: Group, u: Units): string[] {
 
 export interface HtmlOptions {
   version: string;
+  /** The command that makes this page, for the footer. */
+  command?: string;
   sinceLabel: string;
   comparison?: Comparison;
   top: number;
@@ -255,7 +257,7 @@ ${sessions ? `<h2>Sessions with the most waste</h2><div class="scroll"><table><t
   sub
     ? 'You are on a subscription, so nothing here is billed per token. Shares are weighted by API list prices, the closest public guide to how plan limits are used.'
     : 'Costs are at API list prices; on a subscription they show what drains your usage limits.'
-} Made with token-doctor ${h(o.version)} · <code>npx token-doctor --open</code></footer>
+} Made with token-doctor ${h(o.version)}${o.command ? ` · <code>${h(o.command)}</code>` : ''}</footer>
 </main><div id="tip" role="tooltip"></div></div>
 <script>${SCRIPT}</script></body></html>
 `;

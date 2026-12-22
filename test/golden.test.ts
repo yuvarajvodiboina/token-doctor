@@ -54,8 +54,8 @@ test('golden: comparison of Dec 4-7 with Dec 1-3', () => {
 });
 
 test('golden: HTML report, plain and redacted', () => {
-  golden('report.html', renderHtml(week, { version: 'golden', sinceLabel: 'Dec 1-7', top: 10 }));
-  golden('report-redacted.html', renderHtml(redact(week), { version: 'golden', sinceLabel: 'Dec 1-7', top: 10 }));
+  golden('report.html', renderHtml(week, { version: 'golden', command: 'npx token-doctor --open', sinceLabel: 'Dec 1-7', top: 10 }));
+  golden('report-redacted.html', renderHtml(redact(week), { version: 'golden', command: 'npx token-doctor --open', sinceLabel: 'Dec 1-7', top: 10 }));
   golden('report-redacted.json', toJson(redact(week)) + '\n');
 });
 
@@ -64,7 +64,7 @@ test('golden: subscription mode, text with comparison and HTML', () => {
   const cur = windowOf(col, day(4), day(8));
   const c = compare(cur, windowOf(col, day(1), day(4)));
   golden('subscription.txt', render(cur, { top: 10, details: true, sinceLabel: 'from Dec 4', style: plain, comparison: c, previousLabel: 'Dec 1-3', units, planDetected: true }));
-  golden('subscription.html', renderHtml(cur, { version: 'golden', sinceLabel: 'Dec 4-7', top: 10, comparison: c, units }));
+  golden('subscription.html', renderHtml(cur, { version: 'golden', command: 'npx token-doctor --open', sinceLabel: 'Dec 4-7', top: 10, comparison: c, units }));
 });
 
 test('golden: CI check', () => {

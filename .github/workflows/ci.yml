@@ -38,6 +38,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm pack --pack-destination ${{ runner.temp }}
+      - run: node scripts/build-directory.mjs "${{ runner.temp }}/directory"
       - name: Unpack
         shell: bash
         # Relative paths: Windows tar reads "D:" in a path as a remote host.
@@ -46,3 +47,4 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node test/plugin-smoke.mjs "${{ runner.temp }}/pkg/package"
+      - run: node test/plugin-smoke.mjs "${{ runner.temp }}/directory"

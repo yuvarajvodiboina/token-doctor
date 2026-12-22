@@ -1,4 +1,4 @@
-import type { Analysis, Group } from './analyze.ts';
+import type { Analysis, Group } from './core.ts';
 
 export interface CauseChange {
   /** Stable id of the cause: kind plus group, as in the report. */

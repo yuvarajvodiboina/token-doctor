@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,13 +8,16 @@ import { ALL_AGENTS, collect, windowOf, type AnalyzeOptions } from './analyze.ts
 import { check, parseUsd, parseWasteLimit, renderGithub, renderText, type Limits } from './check.ts';
 import { compare } from './compare.ts';
 import * as fix from './fix.ts';
-import { defaultStateFile, runHook, type HookInput } from './hook.ts';
+import { defaultStateFile } from './hook.ts';
+import { runHookCommand } from './hook-command.ts';
 import { renderHtml } from './html.ts';
+import { openFile } from './open.ts';
+import { detectPlan } from './plan.ts';
 import { redact } from './redact.ts';
 import { color, plain, render, toJson } from './report.ts';
 import { parseSince } from './since.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
-import { PLANS, detectPlan, type Plan, type Units } from './units.ts';
+import { PLANS, type Plan, type Units } from './units.ts';
 
 // Same relative path from src/ and dist/.
 const VERSION: string = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -181,14 +183,6 @@ function readOptions(values: Record<string, any>, sinceDefault: string): Analyze
   };
 }
 
-function openFile(file: string): void {
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['explorer', [file]] : ['xdg-open', [file]];
-  spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' })
-    .on('error', () => {})
-    .unref();
-}
-
 async function report(values: Record<string, any>): Promise<number> {
   if (values['read-only'] && (values.html || values.open || values.temp || values.out !== undefined)) {
     throw new Error('This report is read-only, so it writes no file: --html, --open, --temp and --out are off. In Claude Code, /token-doctor:open opens the report in the browser.');
@@ -225,7 +219,7 @@ async function report(values: Record<string, any>): Promise<number> {
     if (values.temp && values.out !== undefined) throw new Error('Use --out or --temp, not both.');
     const out = values.temp ? path.join(os.tmpdir(), 'token-doctor-report.html') : path.resolve(values.out ?? 'token-doctor-report.html');
     try {
-      fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top, units }));
+      fs.writeFileSync(out, renderHtml(a, { version: VERSION, sinceLabel: sinceLabelOf(opt.since), comparison, top, units, command: 'npx token-doctor --open' }));
     } catch (e: any) {
       throw new Error(`Can't write ${out}: ${e?.code === 'ENOENT' ? 'that folder does not exist' : e?.code === 'EACCES' ? 'permission denied' : e?.message}.`);
     }
@@ -368,34 +362,6 @@ async function runCheck(values: Record<string, any>): Promise<number> {
   return results.every((r) => r.ok) ? 0 : 1;
 }
 
-/** The hook must never get in the way: any problem means staying silent. */
-async function runHookCommand(values: Record<string, any>): Promise<number> {
-  try {
-    const chunks: Buffer[] = [];
-    for await (const c of process.stdin) chunks.push(c as Buffer);
-    const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as HookInput;
-    // Run by the plugin: when `fix` also installed the hook in settings, that one speaks, not both.
-    if (values.plugin) {
-      try {
-        if (fix.hasHook(JSON.parse(fs.readFileSync(path.join(fix.claudeHome(), 'settings.json'), 'utf8')))) return 0;
-      } catch {
-        // no readable settings: no other hook
-      }
-    }
-    const out = runHook(input, {
-      block: values.block,
-      minTokens: nonNegative(values['min-tokens'], 50_000),
-      minUsd: nonNegative(values['min-usd'], 0.5),
-      now: Date.now(),
-      stateFile: defaultStateFile(),
-    });
-    if (out) process.stdout.write(JSON.stringify(out) + '\n');
-  } catch {
-    // stay silent
-  }
-  return 0;
-}
-
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const first = argv[0];
@@ -408,7 +374,14 @@ async function main(): Promise<number> {
     process.stdout.write(HELP);
     return 0;
   }
-  if (cmd === 'hook') return runHookCommand(v);
+  if (cmd === 'hook') {
+    return runHookCommand({
+      block: v.block,
+      plugin: v.plugin,
+      minTokens: nonNegative(v['min-tokens'], 50_000),
+      minUsd: nonNegative(v['min-usd'], 0.5),
+    });
+  }
   if (cmd === 'fix') return runFix(v);
   if (cmd === 'check') return runCheck(v);
   return report(v);

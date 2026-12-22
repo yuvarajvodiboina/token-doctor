@@ -1,10 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import type { Analysis } from './analyze.ts';
+import type { Analysis } from './core.ts';
+import { isOurHook, pluginEnabled } from './settings.ts';
 
-/** Claude Code's config folder: CLAUDE_CONFIG_DIR or ~/.claude. */
-export const claudeHome = (env = process.env): string => env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+export * from './settings.ts';
 
 const MARK_START = '<!-- token-doctor:start -->';
 const MARK_END = '<!-- token-doctor:end -->';
@@ -26,21 +25,6 @@ export interface Change {
 export interface Files {
   settings: Record<string, any>;
   claudeMd: string;
-}
-
-export const isOurHook = (h: any): boolean => typeof h?.command === 'string' && /(^|[\s/\\])token-doctor(\.cmd)?(@[\w.-]+)?\s+hook(\s|$)/.test(h.command);
-
-/** The id of the token-doctor Claude Code plugin, as it appears in `enabledPlugins`. */
-export const PLUGIN_ID = 'token-doctor@token-doctor';
-
-/** Whether the token-doctor plugin is enabled: it brings its own hook, so fix must not add another. */
-export const pluginEnabled = (settings: Record<string, any>): boolean =>
-  !!settings.enabledPlugins && typeof settings.enabledPlugins === 'object' && settings.enabledPlugins[PLUGIN_ID] === true;
-
-export function hasHook(settings: Record<string, any>): boolean {
-  const hooks = settings.hooks;
-  if (!hooks || typeof hooks !== 'object') return false;
-  return Object.values(hooks).some((groups) => Array.isArray(groups) && groups.some((g: any) => Array.isArray(g?.hooks) && g.hooks.some(isOurHook)));
 }
 
 /** The token-doctor hook commands in the settings, as "Event command" lines, sorted. */

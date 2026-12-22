@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.build.json",
+  "include": [],
+  "exclude": [],
+  "files": ["src/plugin.ts"]
+}
