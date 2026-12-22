@@ -18,4 +18,4 @@ The report below was made by token-doctor from this computer's Claude Code logs.
    - If the report says how much longer the limit would have lasted, say it, as an estimate.
    - If it says something else probably used the limit too, say so plainly: this computer's logs can't show that use.
 2. Shares are of the use logged on this computer in that window. Write "30% of what you used", never "30% of your limit". Do not invent numbers or causes that are not in the report.
-3. If no limit was found, say so, and offer `/token-doctor:limit --since 90d` to look further back (`--back` takes a number of limits, not a period), or `/token-doctor:report` for usage in general.
+3. If no limit was found, say so, and offer `/token-doctor:limit --since 90d` to look further back (`--back` takes a number of limits, not a period), or `/token-doctor:report --since 7d` for usage in general. Suggest those commands exactly as written; the report has no `--weekly`.
