@@ -239,7 +239,7 @@
           "sessionId": "sess-a",
           "project": "/work/shop",
           "ts": 1796202060000,
-          "detail": "npm test: 12.1k tokens, carried 5 more turns — cd /work/shop && npm test -- --all"
+          "detail": "npm test: 12.1k tokens, carried 5 more turns — npm test -- --all"
         },
         {
           "key": "large|ta3",

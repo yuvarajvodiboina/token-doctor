@@ -168,7 +168,7 @@ export function plan(a: Analysis, files: Files, hookCommand: string, block: bool
       id: 'bash_limit',
       file: 'settings',
       title: 'Cap shell output at 15,000 characters (default 30,000)',
-      why: `Large command output cost about $${w.shell.toFixed(2)} in this period. Longer output is cut in the middle, so the start and the end stay visible.`,
+      why: `Large command output cost about $${w.shell.toFixed(2)} at API prices in this period. Longer output is cut in the middle, so the start and the end stay visible.`,
       preview: JSON.stringify({ env: { BASH_MAX_OUTPUT_LENGTH: LIMITS.BASH_MAX_OUTPUT_LENGTH } }, null, 2),
     });
   }
@@ -177,7 +177,7 @@ export function plan(a: Analysis, files: Files, hookCommand: string, block: bool
       id: 'mcp_limit',
       file: 'settings',
       title: 'Cap MCP tool results at 10,000 tokens (default 25,000)',
-      why: `Large MCP tool results cost about $${w.mcp.toFixed(2)} in this period. A tool that needs more can still save its result to a file.`,
+      why: `Large MCP tool results cost about $${w.mcp.toFixed(2)} at API prices in this period. A tool that needs more can still save its result to a file.`,
       preview: JSON.stringify({ env: { MAX_MCP_OUTPUT_TOKENS: LIMITS.MAX_MCP_OUTPUT_TOKENS } }, null, 2),
     });
   }
@@ -291,19 +291,27 @@ export function writeFiles(home: string, before: Files, after: Files): string[] 
   return backups;
 }
 
-/** `token-doctor hook` if it is installed on PATH (fast), otherwise a pinned npx call. */
-export function hookCommand(version: string, env = process.env): string {
+/** Whether `token-doctor` is a command here, rather than something npx made available for this run. */
+export function installed(env = process.env): boolean {
   const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
   for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+    // npx, pnpm dlx and bunx put a temporary node_modules/.bin on PATH, and npm scripts a project's
+    // own: neither is there later, when Claude Code runs the hook.
+    if (!dir || /[\\/]node_modules[\\/]\.bin[\\/]?$/.test(dir)) continue;
     for (const ext of exts) {
-      const p = path.join(dir, 'token-doctor' + ext);
       try {
-        fs.accessSync(p, fs.constants.X_OK);
-        return 'token-doctor hook';
+        fs.accessSync(path.join(dir, 'token-doctor' + ext), fs.constants.X_OK);
+        return true;
       } catch {
         // not here
       }
     }
   }
-  return `npx -y token-doctor@${version} hook`;
+  return false;
 }
+
+/** `token-doctor hook` if it is installed (fast), otherwise a pinned npx call. */
+export const hookCommand = (version: string, env = process.env): string => (installed(env) ? 'token-doctor hook' : `npx -y token-doctor@${version} hook`);
+
+/** How to run token-doctor in this terminal, for the commands it suggests. */
+export const self = (env = process.env): string => (installed(env) ? 'token-doctor' : 'npx token-doctor');

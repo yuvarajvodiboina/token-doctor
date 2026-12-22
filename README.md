@@ -51,9 +51,10 @@ Top waste  $21.70 · 23% of spend
    Fix: Connect or disconnect MCP servers and plugins before starting a task, not in the middle of one.
 
 Next steps
-  token-doctor fix        apply these fixes to Claude Code (asks before each change)
-  token-doctor --open     the same report with charts, in your browser
-  token-doctor --details  the costliest examples of each cause
+  npx token-doctor fix        apply these fixes to Claude Code (asks before each change)
+  npx token-doctor limit      what used up the last plan limit you hit
+  npx token-doctor --open     the same report with charts, in your browser
+  npx token-doctor --details  the costliest examples of each cause
 ```
 
 <sub>Example output with illustrative numbers.</sub>
@@ -90,7 +91,7 @@ Where it went
 
 Avoidable  30% of what you used
    24%  Cache expired while idle · 3×
-        - 14:10 · web-app · 270.0k tokens rewritten after a 15 hour pause · 11%
+        - 14:10 · web-app · 270.0k tokens rewritten after a 15 hour pause · 11% of use
         Fix: After a long break, start a new session for the next task instead of continuing a long one.
   6.0%  Large tool output carried forward · 21×
         ...
@@ -163,7 +164,7 @@ Ranks the causes of waste by cost, with a fix for each.
 | `--temp` | write the HTML report to your temp folder instead of the current one |
 | `--read-only` | refuse every option that writes a file (the Claude Code plugin runs the report this way) |
 | `--plan auto` | `subscription` shows shares of your usage, `api` shows dollars; `auto` (default) reads which from your agent's login |
-| `--redact` | hide project, file and command names, for screenshots and sharing |
+| `--redact` | hide project, file and command names, for screenshots and sharing. Names of well-known programs (`npm test`, `git diff`) and of tools (`WebFetch`, MCP tools) stay |
 | `--json` | everything, machine-readable |
 | `--top 5`, `--min-output 2000` | how many causes to show; tokens at which a tool result counts as large |
 | `--dir`, `--codex-dir`, `--gemini-dir` | log locations, if not the defaults (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` are respected) |
@@ -199,7 +200,7 @@ Every changed file is backed up first (`settings.json.token-doctor-backup-…`) 
 A [Claude Code hook](https://code.claude.com/docs/en/hooks) that speaks up **before** the most common waste: continuing a session whose prompt cache has expired, which re-sends the whole conversation at full price.
 
 ```
-Token Doctor: this session's prompt cache expired 3 hours ago, so your next message
+Token Doctor: this session's prompt cache has expired (idle 3 hours), so your next message
 re-sends 323k tokens (about $2.52 more than with a warm cache). For a new task, a new
 session is cheaper.
 ```

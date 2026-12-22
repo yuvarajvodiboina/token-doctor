@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { collect } from '../src/analyze.ts';
-import { duration, elsewhere, limitHits, limitName, limitReport, pickHit, renderLimit } from '../src/limit.ts';
+import { NO_LIMIT, duration, elsewhere, limitHits, limitName, limitReport, pickHit, renderLimit } from '../src/limit.ts';
 import { parseFile } from '../src/parse.ts';
 import { redact } from '../src/redact.ts';
 import { plain } from '../src/report.ts';
@@ -212,4 +212,17 @@ test('text from logs cannot carry terminal escapes into the limit report', async
   assert.doesNotMatch(show(await run(dir)), /[\u001b\u0007]/);
   const { r } = await run(dir);
   assert.equal(redact(r).sessions[0]!.project, 'project 1');
+});
+
+test('a limit hit before the period does not turn up as its own later message', async () => {
+  const dir = tempDir();
+  write(dir, 'p/a.jsonl', new Transcript('a', '/w/app').assistant('a0', at('10:05'), { write: 50_000 }).limit(at('11:00'), at('15:00')).limit(at('12:30'), at('15:00')));
+  const { chains } = await collect({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 });
+  assert.equal(limitHits(chains, Date.parse(at('10:59'))).length, 1);
+  assert.equal(limitHits(chains, Date.parse(at('12:00'))).length, 0);
+});
+
+test('the hint to look further back is left out when it would not help', () => {
+  assert.match(NO_LIMIT('in the last 30d', Date.now() - 30 * 86_400_000), /Try --since 90d/);
+  assert.doesNotMatch(NO_LIMIT('in the last 180d', Date.now() - 180 * 86_400_000), /Try --since/);
 });

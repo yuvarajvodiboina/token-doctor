@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Analysis, Day, Group } from './core.ts';
 import { change, type Comparison, wasteOf } from './compare.ts';
-import { clean, describe, tail, tokens, usd } from './report.ts';
+import { NOTHING_BEFORE, clean, describe, startsLate, tail, tokens, usd } from './report.ts';
 import { AGENT_NAMES, type Agent } from './types.ts';
 import { API, amount, share, type Units } from './units.ts';
 
@@ -148,7 +148,7 @@ export function renderHtml(a: Analysis, o: HtmlOptions): string {
   const waste = wasteOf(a);
   const agents = (Object.keys(s.agents) as Agent[]).map((k) => `${AGENT_NAMES[k]} ${amt(s.agents[k]!.costUsd)}`).join(' · ');
   const shown = a.groups.filter((g) => g.costUsd > 0.005).slice(0, o.top);
-  const c = o.comparison;
+  const c = o.comparison?.previousCalls ? o.comparison : undefined;
   const sessionsText = `${s.sessions} session${s.sessions === 1 ? '' : 's'}`;
   const tiles = sub
     ? [
@@ -182,8 +182,10 @@ export function renderHtml(a: Analysis, o: HtmlOptions): string {
         .slice(0, 8)
         .map((x) => `<tr><td>${h(describe((x.group ?? x.previous)!).title)}</td><td class="n">${h(sub ? amount(x.costUsd, u) : usd(x.costUsd))}</td><td class="n">${h(sub ? share(c.previousSpendUsd ? x.previousUsd / c.previousSpendUsd : 0) : usd(x.previousUsd))}</td>${sub ? '' : `<td class="n">${h(change(x.costUsd, x.previousUsd))}</td>`}</tr>`)
         .join('')}
-      </tbody></table></div></section>`
-    : '';
+      </tbody></table></div>${c.previousStartsAt ? `<p class="sub">Note: ${h(startsLate(c.previousStartsAt))}.</p>` : ''}</section>`
+    : o.comparison
+      ? `<section class="compare"><h2>Compared with the previous period</h2><p class="sub">${h(NOTHING_BEFORE[0]!.toUpperCase() + NOTHING_BEFORE.slice(1))}</p></section>`
+      : '';
   const cards = shown
     .map((g, i) => {
       const d = describe(g);

@@ -1,3 +1,4 @@
+import { mainCommand, toolLabel } from './labels.ts';
 import { contextSize } from './parse.ts';
 import { cacheLifetime, readPricePerToken, writePricePerToken } from './pricing.ts';
 import type { Call, Chain, Finding, ToolUse } from './types.ts';
@@ -14,12 +15,18 @@ export interface DetectOptions {
   counts?: (c: Call) => boolean;
 }
 
+export { toolLabel };
+
 /** Below this, a lost prefix is too small to matter. */
 const MIN_PREFIX = 2000;
 const SPECIFIC_REASONS = new Set(['system_changed', 'tools_changed', 'messages_changed', 'model_changed']);
 const GENERATED = /\.(png|jpe?g|gif|webp|pdf|svg)$/i;
 
-const short = (s: string, n = 60): string => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+/** The start of a command on one line. */
+const short = (v: string, n = 60): string => {
+  const s = v.replace(/\s+/g, ' ');
+  return s.length > n ? s.slice(0, n - 1) + '…' : s;
+};
 const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /**
@@ -107,18 +114,6 @@ function toolIndex(chain: Chain): Map<string, ToolUse> {
   return m;
 }
 
-/** "npm test", "git diff", "Read", "mcp__github__get_file"… */
-export function toolLabel(t: ToolUse | undefined): string {
-  if (!t) return 'unknown tool';
-  if (t.command) {
-    // Skip leading "cd <dir> &&" (quoted paths included) and sudo, to get the real command.
-    const cmd = t.command.replace(/^(\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*|\s*sudo\s+)+/, '');
-    const words = cmd.split(/\s+/).filter(Boolean);
-    return words.slice(0, words[0] && /^(npm|pnpm|yarn|npx|git|cargo|go|python3?|uv|docker|make)$/.test(words[0]) ? 2 : 1).join(' ');
-  }
-  return t.name;
-}
-
 /** Big tool results that stay in context, and are paid for again, on every later turn. */
 export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] {
   const tools = toolIndex(chain);
@@ -135,6 +130,7 @@ export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] 
       if (!carried) continue;
       const { cost, turns } = carried;
       const label = toolLabel(t);
+      const command = t?.command ? short(mainCommand(t.command)) : '';
       out.push({
         key: `large|${r.toolUseId}`,
         kind: 'large_output',
@@ -144,7 +140,7 @@ export function detectLargeOutputs(chain: Chain, opt: DetectOptions): Finding[] 
         sessionId: chain.sessionId,
         project: chain.project,
         ts: c.ts,
-        detail: `${label}: ${k(r.tokens)} tokens, carried ${turns} more turn${turns === 1 ? '' : 's'}${t?.command ? ` — ${short(t.command)}` : ''}`,
+        detail: `${label}: ${k(r.tokens)} tokens, carried ${turns} more turn${turns === 1 ? '' : 's'}${command ? ` — ${command}` : ''}`,
       });
     }
   });

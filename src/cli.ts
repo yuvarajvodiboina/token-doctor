@@ -42,7 +42,7 @@ Usage:
 Reading logs (all commands):
   --since <when>        7d, 24h, 2w or a date like 2026-12-01 (default 30d; check: 7d)
   --agent <list>        claude, codex, gemini, comma-separated (default: all found)
-  --project <text>      only sessions whose project path contains <text>
+  --project <text>      only sessions whose project path contains <text>, in any case
   --min-output <n>      tokens at which a tool result counts as large (default 2000)
   --dir <path>          Claude Code projects folder (default ~/.claude/projects)
   --codex-dir <path>    Codex home (default $CODEX_HOME or ~/.codex)
@@ -252,7 +252,9 @@ async function report(values: Record<string, any>): Promise<number> {
       details: values.details,
       sinceLabel: `in the ${sinceLabelOf(opt.since)}`,
       style: useColor ? color : plain,
-      searched: orList((opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x])) + (values.project ? ` (project matching "${values.project}")` : ''),
+      searched: orList((opt.agents ?? ALL_AGENTS).map((x) => AGENT_NAMES[x])),
+      project: values.project,
+      self: fix.self(),
       comparison,
       previousLabel,
       units,
@@ -273,7 +275,7 @@ async function runLimit(values: Record<string, any>): Promise<number> {
   const hit = pickHit(hits, { weekly: values.weekly, back });
   if (!hit) {
     if (back && pickHit(hits, { weekly: values.weekly })) throw new Error(`There are not that many limits ${sinceLabel}: use a smaller --back, or a longer --since.`);
-    process.stdout.write(values.json ? 'null\n' : NO_LIMIT(sinceLabel, values.weekly));
+    process.stdout.write(values.json ? 'null\n' : NO_LIMIT(sinceLabel, opt.sinceMs, values.weekly));
     return 0;
   }
   let r = await limitReport(col, hit, hits, parseFile, opt.minOutputTokens);
@@ -283,7 +285,7 @@ async function runLimit(values: Record<string, any>): Promise<number> {
     return 0;
   }
   const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
-  process.stdout.write(renderLimit(r, { style: useColor ? color : plain, sinceLabel, hits, earlier: pickHit(hits, { weekly: values.weekly, back: back + 1 }) && `For an earlier one: token-doctor limit${values.weekly ? ' --weekly' : ''} --back ${back + 1}` }));
+  process.stdout.write(renderLimit(r, { style: useColor ? color : plain, sinceLabel, hits, earlier: pickHit(hits, { weekly: values.weekly, back: back + 1 }) && `For an earlier one: ${fix.self()} limit${values.weekly ? ' --weekly' : ''} --back ${back + 1}` }));
   return 0;
 }
 
@@ -297,9 +299,18 @@ function parseOnly(v: string): Set<number | string> {
   return new Set(parts.map((x) => (/^\d+$/.test(x) ? Number(x) : x)));
 }
 
+/** The user left a question with Ctrl-C or Ctrl-D. Changes are only made after the last one. */
+class Stopped extends Error {}
+
 async function ask(rl: readline.Interface | undefined, q: string): Promise<boolean> {
   if (!rl) return true;
-  const a = (await rl.question(`${q} [y/N] `)).trim().toLowerCase();
+  let a: string;
+  try {
+    a = (await rl.question(`${q} [y/N] `)).trim().toLowerCase();
+  } catch (e: any) {
+    if (e?.name === 'AbortError') throw new Stopped(); // Ctrl-C or Ctrl-D
+    throw e;
+  }
   return a === 'y' || a === 'yes';
 }
 
@@ -366,10 +377,10 @@ async function runFix(values: Record<string, any>): Promise<number> {
       } else if (!values['dry-run'] && (await ask(rl, '   Apply this?'))) chosen.push(c);
     }
     const missing = only ? [...only].filter((n) => (typeof n === 'number' ? n > changes.length : !changes.some((c) => c.id === n))) : [];
-    if (missing.length) throw new Error(`There is no change ${missing.join(', ')} in the list. Run fix --dry-run to see it.`);
+    if (missing.length) throw new Error(`There is no change ${missing.join(', ')} in the list. Run ${fix.self()} fix --dry-run to see it.`);
     if (values['dry-run']) {
       process.stdout.write('\nDry run: nothing was changed.\n');
-      process.stdout.write(`To apply some: token-doctor fix --only <numbers or names> (names: ${changes.map((c, i) => `${i + 1} ${c.id}`).join(', ')}).\n`);
+      process.stdout.write(`To apply some: ${fix.self()} fix --only <numbers or names> (names: ${changes.map((c, i) => `${i + 1} ${c.id}`).join(', ')}).\n`);
       return 0;
     }
     if (!chosen.length) {
@@ -379,7 +390,7 @@ async function runFix(values: Record<string, any>): Promise<number> {
     const after = fix.apply(chosen, before, cmd, block, a);
     const backups = fix.writeFiles(home, before, after);
     process.stdout.write(`\nApplied ${chosen.length} change${chosen.length === 1 ? '' : 's'}.${backups.length ? ` Backups: ${backups.join(', ')}` : ''}\n`);
-    process.stdout.write('New Claude Code sessions pick them up. Undo with: token-doctor fix --uninstall\n');
+    process.stdout.write(`New Claude Code sessions pick them up. Undo with: ${fix.self()} fix --uninstall\n`);
     return 0;
   } finally {
     rl?.close();
@@ -406,10 +417,12 @@ async function runCheck(values: Record<string, any>): Promise<number> {
 }
 
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+  // "help" and "version" as words, which people try first.
+  const asked = process.argv[2];
+  const argv = asked === 'help' || asked === 'version' ? [`--${asked}`] : process.argv.slice(2);
   const first = argv[0];
   const named = first !== undefined && Object.hasOwn(COMMANDS, first);
-  if (first && !first.startsWith('-') && !named) throw new Error(`Unknown command "${first}". Run token-doctor --help.`);
+  if (first && !first.startsWith('-') && !named) throw new Error(`Unknown command "${first}". Run ${fix.self()} --help.`);
   const cmd: Command = named ? (first as Command) : 'report';
   const { values } = parseArgs({ args: named ? argv.slice(1) : argv, options: COMMANDS[cmd] as any, strict: true, allowPositionals: false });
   const v = values as Record<string, any>;
@@ -441,6 +454,11 @@ main().then(
     // A hook that exits 2 makes Claude Code block the user's prompt: the hook stays silent instead.
     if (process.argv[2] === 'hook') {
       process.exitCode = 0;
+      return;
+    }
+    if (err instanceof Stopped) {
+      process.stdout.write('\nStopped: nothing was changed.\n');
+      process.exitCode = 130;
       return;
     }
     process.stderr.write(`token-doctor: ${err instanceof Error ? err.message : String(err)}\n`);

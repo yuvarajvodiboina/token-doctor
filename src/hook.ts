@@ -188,13 +188,13 @@ export function runHook(input: HookInput, opt: HookOptions): Record<string, unkn
   const what = `${kTokens(e.tokens)} tokens (about ${money(e.extraUsd)} more than with a warm cache)`;
   if (event === 'SessionStart') {
     return {
-      systemMessage: `Token Doctor: this session's prompt cache expired ${ago(e.idleMs)} ago, so your next message re-sends ${what}. For a new task, a new session is cheaper.`,
+      systemMessage: `Token Doctor: this session's prompt cache has expired (idle ${ago(e.idleMs)}), so your next message re-sends ${what}. For a new task, a new session is cheaper.`,
     };
   }
   if (opt.block) {
     return {
       decision: 'block',
-      reason: `Token Doctor: this session's prompt cache expired ${ago(e.idleMs)} ago, so this message would re-send ${what}. Send it again to go ahead, or run /clear first to start fresh.`,
+      reason: `Token Doctor: this session's prompt cache has expired (idle ${ago(e.idleMs)}), so this message would re-send ${what}. Send it again to go ahead, or run /clear first to start fresh.`,
     };
   }
   return {

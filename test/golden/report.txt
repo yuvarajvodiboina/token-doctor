@@ -27,7 +27,7 @@ Top waste  $1.38 · 33% of spend
    · mcp__github__search_code ×1 · 9.1k tokens · $0.06
    · python train.py ×1 · 6.3k tokens · $0.02
    Fix: Trim output at the source: tail -n 50, quiet flags (-q, --silent), or redirect to a file and grep it. Read big files in ranges instead of cat. For screenshots, take fewer or smaller ones.
-   - Dec 2, 09:01 · shop · npm test: 12.1k tokens, carried 5 more turns — cd /work/shop && npm test -- --all · $0.09
+   - Dec 2, 09:01 · shop · npm test: 12.1k tokens, carried 5 more turns — npm test -- --all · $0.09
    - Dec 2, 09:03 · shop · mcp__github__search_code: 9.1k tokens, carried 3 more turns · $0.06
    - Dec 5, 08:02 · gemini project b2f2bb12 · python train.py: 6.3k tokens, carried 0 more turns — python train.py --epochs 3 · $0.02
    - Dec 4, 10:01 · api · cargo build: 10.1k tokens, carried 1 more turn — cargo build --release · $0.02
@@ -41,5 +41,6 @@ Top waste  $1.38 · 33% of spend
 Costs are at API list prices.
 
 Next steps
-  token-doctor fix        apply these fixes to Claude Code (asks before each change)
-  token-doctor --open     the same report with charts, in your browser
+  token-doctor fix     apply these fixes to Claude Code (asks before each change)
+  token-doctor limit   what used up the last plan limit you hit
+  token-doctor --open  the same report with charts, in your browser

@@ -13,6 +13,7 @@ import { lastUsage, runHook } from '../src/hook.ts';
 import { renderHtml } from '../src/html.ts';
 import { attributeResults } from '../src/parse.ts';
 import { callCost, cacheLifetime, priceFor, providerOf, ratesFor } from '../src/pricing.ts';
+import { commandLabel } from '../src/labels.ts';
 import { redact } from '../src/redact.ts';
 import { parseCodexFile } from '../src/sources/codex.ts';
 import { parseGeminiFile, projectHash } from '../src/sources/gemini.ts';
@@ -502,6 +503,140 @@ test('the hook exits 0 even on options it does not know, since exit 2 would bloc
   assert.equal(r.stderr, '');
 });
 
+test('command labels name the program, never variables, folders or code', () => {
+  for (const [command, label] of Object.entries({
+    'DB_PASSWORD=hunter2 ./run.sh --all': 'run.sh',
+    'export TOKEN="sk a" B=$(cat x)\ncurl https://x': 'curl',
+    'S=/Users/me/private; ls $S': 'ls',
+    'KEY=sk-123': 'shell command',
+    'cd /Users/me/secret\nnpm test': 'npm test',
+    'cd /a\\ b && git -C /Users/me/client log -5': 'git log',
+    '(cd /x && make all)': 'make all',
+    '# look at the notes\nset -e\nls': 'ls',
+    '"/Users/me/My App/tool" go': 'tool',
+    'timeout 60 npm --silent test': 'npm test',
+    'python3 -c "import secret"': 'python3',
+    'python3 - <<EOF': 'python3',
+    'npm test; echo done': 'npm test',
+    '[ -f x ] && cat x': 'shell command',
+    'pwd; ls': 'pwd',
+  })) assert.equal(commandLabel(command), label, command);
+});
+
+test('details show the command itself, not folders or variable values', async () => {
+  const dir = tempDir();
+  const t = new Transcript('s', '/w')
+    .assistant('m1', '2026-12-01T10:00:00Z', { write: 10_000 }, { tools: [{ id: 'b', name: 'Bash', input: { command: 'cd /w/x\nAPI_KEY=hunter2 npm test -- --all' } }] })
+    .toolResult('b', '2026-12-01T10:00:01Z', tokensOf(9000))
+    .assistant('m2', '2026-12-01T10:00:02Z', { read: 10_000, write: 9000 });
+  write(dir, 'p/s.jsonl', t);
+  const a = await analyze({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 });
+  assert.equal(a.groups[0]!.findings[0]!.detail, 'npm test: 9.0k tokens, carried 0 more turns — npm test -- --all');
+});
+
+test('odd command lines are labelled quickly', () => {
+  for (const s of ['cd ' + '$(a)'.repeat(50) + '"', 'A=' + 'B='.repeat(100) + '"', '('.repeat(200), 'cd ' + '\\'.repeat(197), 'x "' + '\\"'.repeat(98), 'export ' + 'A=$( '.repeat(38)]) {
+    const t = performance.now();
+    commandLabel(s.slice(0, 200));
+    assert.ok(performance.now() - t < 50, s.slice(0, 20));
+  }
+});
+
+test('redact lets nothing of a command line through', async () => {
+  const dir = tempDir();
+  const commands = [
+    'cat a.txt\nSECRET two', 'DB_PASSWORD=SECRET ./run.sh', 'export T=SECRET\ncurl x', 'S=/Users/SECRET; ls $S', 'cd /Users/me/SECRET\nnpm test', '# SECRET\nls',
+    '/Users/me/bin/SECRET-deploy now', 'SECRET-tool', 'npx SECRET-cli', 'npm run SECRET', 'make SECRET', 'python3 SECRET.py', 'git -C /SECRET log', 'cat x — SECRET: 1k tokens', '"SECRET dir/x"',
+  ];
+  const t = new Transcript('s', '/Users/me/SECRET').assistant('m0', '2026-12-01T10:00:00Z', { write: 10_000 });
+  let read = 10_000;
+  commands.forEach((command, i) => {
+    const mm = String(i + 1).padStart(2, '0');
+    t.assistant(`a${i}`, `2026-12-01T10:${mm}:00Z`, { read, write: 10 }, { tools: [{ id: `b${i}`, name: 'Bash', input: { command } }] });
+    read += 10;
+    t.toolResult(`b${i}`, `2026-12-01T10:${mm}:01Z`, tokensOf(9000));
+    t.assistant(`c${i}`, `2026-12-01T10:${mm}:02Z`, { read, write: 9000 });
+    read += 9000;
+  });
+  write(dir, 'p/s.jsonl', t);
+  const a = redact(await analyze({ agents: ['claude'], dir, sinceMs: 0, minOutputTokens: 2000 }));
+  assert.equal(a.groups.find((g) => g.kind === 'large_output')!.count, commands.length);
+  const all = JSON.stringify(a) + renderHtml(a, { version: '1', sinceLabel: 'x', top: 9 }) + render(a, { top: 9, details: true, sinceLabel: 'x', style: plain });
+  assert.ok(!all.includes('SECRET'), all.match(/.{60}SECRET.{20}/s)?.[0]);
+  assert.match(all, /npm test: 9\.0k tokens, carried \d+ more turns/);
+  assert.match(all, /command 1: 9\.0k tokens/);
+});
+
+test('the hook that fix installs still exists after npx has finished', () => {
+  const bin = (dir: string): string => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, process.platform === 'win32' ? 'token-doctor.cmd' : 'token-doctor'), '', { mode: 0o755 });
+    return dir;
+  };
+  const temporary = bin(path.join(tempDir(), '_npx', 'abc', 'node_modules', '.bin'));
+  const global = bin(path.join(tempDir(), 'bin'));
+  const env = (...dirs: string[]) => ({ PATH: dirs.join(path.delimiter) });
+  assert.equal(fix.hookCommand('9.9.9', env(temporary)), 'npx -y token-doctor@9.9.9 hook');
+  assert.equal(fix.hookCommand('9.9.9', env(temporary, global)), 'token-doctor hook');
+  assert.equal(fix.self(env(temporary)), 'npx token-doctor');
+  assert.equal(fix.self(env(global)), 'token-doctor');
+  // The dead hook older versions installed that way is offered for an update.
+  const dead = { settings: fix.addHooks({}, 'token-doctor hook', false), claudeMd: '' };
+  const none = { groups: [] } as unknown as Parameters<typeof fix.plan>[0];
+  assert.deepEqual(fix.plan(none, dead, 'npx -y token-doctor@9.9.9 hook', false).map((c) => c.title), ['Update the token-doctor hook']);
+});
+
+test('comparing says so when the period before is empty or its logs start late', async () => {
+  const dir = tempDir();
+  const now = Date.now();
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const show = async () => {
+    const col = await collect({ agents: ['claude'], dir, sinceMs: now - 60 * 86_400_000, minOutputTokens: 2000 });
+    const cur = windowOf(col, now - 30 * 86_400_000);
+    const c = compare(cur, windowOf(col, now - 60 * 86_400_000, now - 30 * 86_400_000));
+    return render(cur, { top: 5, details: false, sinceLabel: 'x', style: plain, comparison: c, previousLabel: 'the 30d before' }) + renderHtml(cur, { version: '1', sinceLabel: 'x', top: 5, comparison: c });
+  };
+  write(dir, 'p/a.jsonl', new Transcript('a', '/w').assistant('m1', ago(5), { write: 90_000 }).assistant('m2', ago(3), { write: 90_000 }));
+  const empty = await show();
+  assert.match(empty, /vs the 30d before: nothing logged then, so nothing to compare/);
+  assert.doesNotMatch(empty, /No change|no change in habits|\(was |was 0%/);
+  write(dir, 'p/b.jsonl', new Transcript('b', '/w').assistant('n1', ago(35), { write: 90_000 }));
+  assert.match(await show(), /the logs for the period before only start on .*, so its numbers may be too low/);
+  write(dir, 'p/c.jsonl', new Transcript('c', '/w').assistant('n2', ago(58), { write: 90_000 }));
+  assert.doesNotMatch(await show(), /may be too low/);
+});
+
+test('--project ignores case, and a miss says what was searched for', async () => {
+  const dir = tempDir();
+  write(dir, 'p/s.jsonl', new Transcript('s', '/work/Web-App').assistant('m', '2026-12-01T10:00:00Z', { write: 10_000 }));
+  const opt = { agents: ['claude' as const], dir, sinceMs: 0, minOutputTokens: 2000 };
+  assert.equal((await analyze({ ...opt, project: 'web-app' })).summary.calls, 1);
+  const miss = render(await analyze({ ...opt, project: 'shop' }), { top: 5, details: false, sinceLabel: 'in the last 7d', style: plain, searched: 'Claude Code', project: 'shop' });
+  assert.match(miss, /No Claude Code activity found in the last 7d in projects matching "shop"\./);
+});
+
+test('damaged entries: a tool call without a name, and one without a time', async () => {
+  const dir = tempDir();
+  const t = new Transcript('s', '/w')
+    .assistant('m1', '2026-12-01T10:00:00Z', { write: 10_000 }, { tools: [{ id: 'x', name: undefined as unknown as string, input: {} }] })
+    .toolResult('x', '2026-12-01T10:00:01Z', tokensOf(9000))
+    .assistant('m2', '2026-12-01T10:00:02Z', { read: 10_000, write: 9000 })
+    .assistant('m3', 'not a time', { read: 19_000, write: 10 });
+  write(dir, 'p/s.jsonl', t);
+  const a = await analyze({ agents: ['claude'], dir, sinceMs: parseSince('99999999d'), minOutputTokens: 2000 });
+  assert.equal(a.groups[0]!.findings[0]!.group, 'unknown tool');
+  assert.equal(a.summary.calls, 2);
+  assert.ok(a.days.length < 400, String(a.days.length));
+});
+
+test('a period that starts long before the logs does not squash the chart', async () => {
+  const dir = tempDir();
+  write(dir, 'p/s.jsonl', new Transcript('s', '/w').assistant('m', new Date(Date.now() - 5 * 86_400_000).toISOString(), { write: 10_000 }));
+  const days = async (sinceMs: number) => (await analyze({ agents: ['claude'], dir, sinceMs, minOutputTokens: 2000 })).days.length;
+  assert.equal(await days(Date.parse('2020-01-01T00:00:00Z')), 6);
+  assert.equal(await days(Date.now() - 30 * 86_400_000), 31);
+});
+
 test('redact turns paths inside command labels into "file"', async () => {
   const dir = tempDir();
   const t = new Transcript('s', '/Users/me/x')
@@ -542,7 +677,7 @@ test('the empty report names the agents searched', () => {
   const r = spawnSync(process.execPath, [CLI, '--agent', 'codex', '--codex-dir', tempDir()], { encoding: 'utf8' });
   assert.match(r.stdout, /^No Codex activity found/);
   const all = spawnSync(process.execPath, [CLI, '--dir', tempDir(), '--codex-dir', tempDir(), '--gemini-dir', tempDir(), '--project', 'shop'], { encoding: 'utf8' });
-  assert.match(all.stdout, /^No Claude Code, Codex or Gemini CLI \(project matching "shop"\) activity found/);
+  assert.match(all.stdout, /^No Claude Code, Codex or Gemini CLI activity found in the last 30d in projects matching "shop"/);
 });
 
 // ---------- deep scan, round 3

@@ -4,7 +4,7 @@ import { callCost } from './pricing.ts';
 import type { Agent, Call, Chain, Finding, FindingKind, Summary } from './types.ts';
 
 export interface CollectOptions extends DetectOptions {
-  /** Only chains whose project path contains this text. */
+  /** Only chains whose project path contains this text, in any case. */
   project?: string;
   onProgress?: (done: number, total: number) => void;
 }
@@ -189,6 +189,7 @@ export function markDuplicates(chains: Chain[]): void {
 
 /** Read and analyse the given logs once, with findings from sinceMs on. */
 export async function collectFrom<F>(files: F[], read: (f: F) => Promise<Chain | undefined>, opt: CollectOptions, skipped = 0): Promise<Collected> {
+  const project = opt.project?.toLowerCase();
   const models = new Map<string, string>();
   const chains: Chain[] = [];
   const findings = new Map<string, Finding>();
@@ -204,7 +205,7 @@ export async function collectFrom<F>(files: F[], read: (f: F) => Promise<Chain |
     }
     opt.onProgress?.(++done, files.length);
     if (!ch) continue;
-    if (opt.project && !ch.project.includes(opt.project)) continue;
+    if (project && !ch.project.toLowerCase().includes(project)) continue;
     attributeResults(ch);
     for (const fd of detectAll(ch, opt)) if (!findings.has(fd.key)) findings.set(fd.key, fd);
     // Keep only what totals and windows need: about a quarter of the memory on large histories.
@@ -254,9 +255,10 @@ export function windowOf(col: Collected, fromMs: number, toMs = Infinity): Analy
     row.wasteUsd += f.costUsd;
     row.byKind.set(f.kind, (row.byKind.get(f.kind) ?? 0) + f.costUsd);
   }
-  // Every day of the window gets a row, so charts show quiet days as gaps.
+  // Every day of the window gets a row, so charts show quiet days as gaps. But when the logs start
+  // months into the window, begin with them: --since 2020-01-01 would squash the rest into a corner.
   if (summary.calls) {
-    const start = Number.isFinite(fromMs) && fromMs > 0 ? fromMs : summary.firstTs;
+    const start = fromMs > summary.firstTs - 62 * 86_400_000 ? fromMs : summary.firstTs;
     const end = Number.isFinite(toMs) ? toMs - 1 : Math.max(summary.lastTs, Date.now());
     // Step by calendar date, not by 24 hours: days are 23 or 25 hours long when clocks change.
     const d = new Date(start);

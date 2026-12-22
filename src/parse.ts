@@ -29,7 +29,7 @@ export function estimateWeight(content: unknown): number {
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 
 function toolUseFrom(b: Record<string, any>): ToolUse {
-  const t: ToolUse = { id: String(b.id), name: String(b.name) };
+  const t: ToolUse = { id: String(b.id), name: typeof b.name === 'string' && b.name ? b.name : 'unknown tool' };
   const input = b.input ?? {};
   if (FILE_TOOLS.has(t.name)) {
     const fp = input.file_path ?? input.notebook_path;

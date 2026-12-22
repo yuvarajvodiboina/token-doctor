@@ -19,5 +19,6 @@ Costs are at API list prices.
 
 Next steps
   token-doctor fix        apply these fixes to Claude Code (asks before each change)
+  token-doctor limit      what used up the last plan limit you hit
   token-doctor --open     the same report with charts, in your browser
   token-doctor --details  the costliest examples of each cause

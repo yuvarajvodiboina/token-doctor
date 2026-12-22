@@ -60,7 +60,7 @@ async function limit(args: string[]): Promise<void> {
   const hit = pickHit(hits, { weekly: values.weekly, back });
   if (!hit) {
     if (back && pickHit(hits, { weekly: values.weekly })) throw new Error(`There are not that many limits ${sinceLabel}: use a smaller --back, or a longer --since.`);
-    process.stdout.write(NO_LIMIT(sinceLabel, values.weekly));
+    process.stdout.write(NO_LIMIT(sinceLabel, sinceMs, values.weekly));
     return;
   }
   const r = await limitReport(col, hit, hits, parseFile);
@@ -104,7 +104,8 @@ async function report(args: string[], inBrowser: boolean): Promise<void> {
       details: true,
       sinceLabel: `in the ${sinceLabel}`,
       style: plain,
-      searched: 'Claude Code' + (values.project ? ` (project matching "${values.project}")` : ''),
+      searched: 'Claude Code',
+      project: values.project,
       comparison,
       previousLabel: relative ? `the ${since} before` : 'the period before',
       units,

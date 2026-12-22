@@ -35,7 +35,7 @@ const pct = (n: number): string => `${Math.round(n * 100)}%`;
 const day = (ms: number): string => new Date(ms).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
 /** "Dec 8, 11:21". */
 export const when = (ms: number): string =>
-  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 const REASON: Record<string, { title: string; why: string; fix: string }> = {
   system_changed: {
@@ -121,6 +121,10 @@ function topContributors(g: Group, n: number, u: Units): string[] {
     );
 }
 
+/** Claude Code deletes session logs after cleanupPeriodDays, 30 by default. */
+export const NOTHING_BEFORE = 'nothing logged then, so nothing to compare. Claude Code deletes logs after 30 days by default.';
+export const startsLate = (ms: number): string => `the logs for the period before only start on ${day(ms)}, so its numbers may be too low`;
+
 export interface RenderOptions {
   top: number;
   details: boolean;
@@ -132,6 +136,10 @@ export interface RenderOptions {
   previousLabel?: string;
   /** The agents searched, for the empty-result message ("Claude Code or Codex"). */
   searched?: string;
+  /** The --project filter, for the empty-result message. */
+  project?: string;
+  /** How to run token-doctor here: `npx token-doctor` where it isn't installed. */
+  self?: string;
   /** Dollars (API) or shares of usage (subscription); API when left out. */
   units?: Units;
   /** Whether the plan was detected rather than given with --plan, for the footer. */
@@ -145,7 +153,8 @@ export function render(a: Analysis, o: RenderOptions): string {
   const s = a.summary;
   const L: string[] = [];
   if (!s.calls) {
-    return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}.\nTry --since 90d${o.plugin ? '' : ', or --dir, --codex-dir or --gemini-dir if your logs are elsewhere'}.\n`;
+    const where = o.project ? ` in projects matching "${clean(o.project)}"` : '';
+    return `No ${o.searched ?? 'agent'} activity found ${o.sinceLabel}${where}.\nTry ${o.project ? 'another part of the folder name, ' : ''}--since 90d${o.plugin ? '' : ', or --dir, --codex-dir or --gemini-dir if your logs are elsewhere'}.\n`;
   }
   const u: Units = { ...(o.units ?? API), totalUsd: s.costUsd };
   const sub = u.plan === 'subscription';
@@ -163,7 +172,7 @@ export function render(a: Analysis, o: RenderOptions): string {
   if (agents.length > 1) L.push(S.dim(agents.map((k) => `${AGENT_NAMES[k]} ${money(s.agents[k]!.costUsd)}`).join(' · ')));
   if (a.unreadable) L.push(S.dim(`(${plural(a.unreadable, 'log file')} could not be read and ${a.unreadable === 1 ? 'was' : 'were'} skipped)`));
   if (a.skipped) L.push(S.dim(`(${a.skipped} compressed Codex logs skipped: reading them needs Node 22.15 or newer)`));
-  const c = o.comparison;
+  const c = o.comparison?.previousCalls ? o.comparison : undefined;
   const of = sub ? 'of usage' : 'of spend';
   if (c) {
     const gain = sub ? `${share(s.costUsd ? Math.abs(c.savedUsd) / s.costUsd : 0)} of usage` : usd(Math.abs(c.savedUsd));
@@ -172,6 +181,8 @@ export function render(a: Analysis, o: RenderOptions): string {
     const total = sub ? `usage ${change(c.spendUsd, c.previousSpendUsd)}` : `spend ${usd(c.previousSpendUsd)} → ${usd(c.spendUsd)} (${change(c.spendUsd, c.previousSpendUsd)})`;
     L.push(`vs ${o.previousLabel ?? 'the period before'}: ${total} · waste ${pct(c.previousWasteShare)} → ${pct(c.wasteShare)} ${of} · ${saved}`);
   }
+  if (c?.previousStartsAt) L.push(S.dim(`(${startsLate(c.previousStartsAt)})`));
+  if (o.comparison && !c) L.push(S.dim(`vs ${o.previousLabel ?? 'the period before'}: ${NOTHING_BEFORE}`));
   if (s.unpricedCalls) L.push(S.dim(`(${s.unpricedCalls} calls on unpriced models not counted: ${clean(s.unpricedModels.join(', '))})`));
   L.push('');
 
@@ -217,9 +228,15 @@ export function render(a: Analysis, o: RenderOptions): string {
   if (o.plugin) return L.join('\n') + '\n';
   L.push('');
   L.push(S.bold('Next steps'));
-  if (agents.includes('claude')) L.push(`  ${S.green('token-doctor fix')}        apply these fixes to Claude Code (asks before each change)`);
-  L.push(`  ${S.green('token-doctor --open')}     the same report with charts, in your browser`);
-  if (!o.details) L.push(`  ${S.green('token-doctor --details')}  the costliest examples of each cause`);
+  const steps: Array<[string, string]> = [];
+  if (agents.includes('claude')) {
+    steps.push(['fix', 'apply these fixes to Claude Code (asks before each change)']);
+    steps.push(['limit', 'what used up the last plan limit you hit']);
+  }
+  steps.push(['--open', 'the same report with charts, in your browser']);
+  if (!o.details) steps.push(['--details', 'the costliest examples of each cause']);
+  const wide = Math.max(...steps.map(([x]) => x.length));
+  for (const [x, what] of steps) L.push(`  ${S.green(`${o.self ?? 'token-doctor'} ${x}`)}${' '.repeat(wide - x.length)}  ${what}`);
   return L.join('\n') + '\n';
 }
 

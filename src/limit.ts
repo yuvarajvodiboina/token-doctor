@@ -32,7 +32,7 @@ export function limitHits(chains: Chain[], sinceMs = 0): LimitHit[] {
     .flatMap((ch) => ch.limits ?? [])
     .filter((h) => {
       const len = windowLength(h.type);
-      return h.ts >= sinceMs && len !== undefined && h.ts <= h.resetsAt && h.ts >= h.resetsAt - len;
+      return len !== undefined && h.ts <= h.resetsAt && h.ts >= h.resetsAt - len;
     })
     .sort((a, b) => a.ts - b.ts);
   const out: LimitHit[] = [];
@@ -48,7 +48,8 @@ export function limitHits(chains: Chain[], sinceMs = 0): LimitHit[] {
     }
     out.push(h);
   }
-  return out;
+  // Only now: a limit hit before `sinceMs` must not turn up as its own later messages.
+  return out.filter((h) => h.ts >= sinceMs);
 }
 
 export interface LimitReport {
@@ -149,6 +150,7 @@ export async function limitReport(col: Collected, hit: LimitHit, hits: LimitHit[
         row = { sessionId: ch.sessionId, agent: ch.agent, project: ch.project, calls: 0, costUsd: 0, wasteUsd: 0, firstTs: c.ts, lastTs: c.ts, maxContext: 0 };
         sessions.set(ch.sessionId, row);
       }
+      if (!row.project && ch.project) row.project = ch.project;
       row.calls++;
       row.firstTs = Math.min(row.firstTs, c.ts);
       row.lastTs = Math.max(row.lastTs, c.ts);
@@ -245,9 +247,9 @@ export function renderLimit(r: LimitReport, o: LimitRenderOptions): string {
   const of = (n: number): string => share(r.costUsd ? n / r.costUsd : 0);
   L.push(S.bold('Token Doctor') + S.dim(` · what used up your ${r.name} limit`));
   L.push(`Hit ${S.bold(when(r.hitTs))} · ${duration(r.hitTs - r.fromMs)} into a window that opened ${clock(r.fromMs, r.hitTs)} · ${r.resetsAt > Date.now() ? 'resets' : 'reset'} ${clock(r.resetsAt, r.hitTs)}`);
-  if (r.calls && !r.costUsd) {
+  if (r.unpricedCalls && !r.costUsd) {
     L.push('');
-    L.push(`${r.calls} turn${r.calls === 1 ? '' : 's'} logged in that window, all on models token-doctor has no price for (${clean(r.unpricedModels.join(', '))}), so it can't weigh them. A newer version of token-doctor may know them.`);
+    L.push(`${r.unpricedCalls} turn${r.unpricedCalls === 1 ? '' : 's'} logged in that window, all on models token-doctor has no price for (${clean(r.unpricedModels.join(', '))}), so it can't weigh them. A newer version of token-doctor may know them.`);
     return L.join('\n') + '\n';
   }
   if (!r.costUsd) {
@@ -285,7 +287,7 @@ export function renderLimit(r: LimitReport, o: LimitRenderOptions): string {
     for (const g of shown) {
       const d = describe(g);
       L.push(`  ${S.yellow(of(g.costUsd).padStart(4))}  ${S.bold(d.title)} ${S.dim(`· ${g.count}×`)}`);
-      for (const f of g.findings.slice(0, 2)) L.push(S.dim(`        - ${clock(f.ts, r.hitTs)} · ${clean(tail(f.project, 1))} · ${clean(f.detail)}${f.ts < r.fromMs ? ' (still in the context)' : ''} · ${of(f.costUsd)}`));
+      for (const f of g.findings.slice(0, 2)) L.push(S.dim(`        - ${clock(f.ts, r.hitTs)} · ${clean(tail(f.project, 1))} · ${clean(f.detail)}${f.ts < r.fromMs ? ' (still in the context)' : ''} · ${of(f.costUsd)} of use`));
       L.push(`        ${S.green('Fix:')} ${d.fix}`);
     }
     const total = r.hitTs - r.firstTs;
@@ -305,8 +307,8 @@ export function renderLimit(r: LimitReport, o: LimitRenderOptions): string {
   return L.join('\n') + '\n';
 }
 
-export const NO_LIMIT = (sinceLabel: string, weekly = false): string =>
-  `No ${weekly ? 'weekly ' : ''}usage limit found in this computer's Claude Code logs ${sinceLabel}.\nClaude Code records a limit when it stops you there; one hit in Claude chat or on another computer is not in these logs. Try --since 90d to look further back.\n`;
+export const NO_LIMIT = (sinceLabel: string, sinceMs: number, weekly = false): string =>
+  `No ${weekly ? 'weekly ' : ''}usage limit found in this computer's Claude Code logs ${sinceLabel}.\nClaude Code records a limit when it stops you there; one hit in Claude chat or on another computer is not in these logs.${Date.now() - sinceMs < 89 * 24 * HOUR ? ' Try --since 90d to look further back.' : ''}\n`;
 
 export function limitJson(r: LimitReport, hits: LimitHit[]): string {
   return JSON.stringify(

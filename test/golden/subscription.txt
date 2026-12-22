@@ -21,5 +21,6 @@ Avoidable usage  7% of your usage went here (≈ $0.09 at API prices)
 Shares are weighted by API list prices, the closest public guide to how plan limits are used. Subscription detected from your login; --plan api shows dollars.
 
 Next steps
-  token-doctor fix        apply these fixes to Claude Code (asks before each change)
-  token-doctor --open     the same report with charts, in your browser
+  token-doctor fix     apply these fixes to Claude Code (asks before each change)
+  token-doctor limit   what used up the last plan limit you hit
+  token-doctor --open  the same report with charts, in your browser

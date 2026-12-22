@@ -10,6 +10,10 @@ export interface CauseChange {
 }
 
 export interface Comparison {
+  /** Turns logged in the period before; with none there is nothing to compare. */
+  previousCalls: number;
+  /** Set when the logs only start well into the period before, so its numbers may be too low (epoch ms). */
+  previousStartsAt?: number;
   spendUsd: number;
   previousSpendUsd: number;
   wasteUsd: number;
@@ -44,7 +48,11 @@ export function compare(cur: Analysis, prev: Analysis): Comparison {
       c.previousUsd = g.costUsd;
     } else keys.set(keyOf(g), { key: keyOf(g), group: undefined, previous: g, costUsd: 0, previousUsd: g.costUsd });
   }
+  const { fromMs, toMs, summary } = prev;
+  const late = summary.calls > 0 && fromMs > 0 && Number.isFinite(toMs) && summary.firstTs - fromMs > Math.max(7 * 86_400_000, 0.25 * (toMs - fromMs));
   return {
+    previousCalls: summary.calls,
+    ...(late ? { previousStartsAt: summary.firstTs } : {}),
     spendUsd: spend,
     previousSpendUsd: prevSpend,
     wasteUsd: waste,

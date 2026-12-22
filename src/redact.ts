@@ -1,8 +1,11 @@
 import type { Analysis } from './core.ts';
+import { publicLabel } from './labels.ts';
 
 /**
  * A copy of the analysis that is safe to share: project folders become "project 1", "project 2"…
- * (numbered by spend), file names become "file 1"…, and command lines are cut to their label.
+ * (numbered by spend), file names become "file 1"…, and command lines are cut to the name of a
+ * well-known program ("npm test"), or "command 1"… Texts are rebuilt from known parts, never
+ * trimmed: whatever a command line holds cannot slip through.
  */
 export function redact<T extends Pick<Analysis, 'sessions' | 'groups'>>(a: T): T {
   const projects = new Map<string, string>();
@@ -15,6 +18,11 @@ export function redact<T extends Pick<Analysis, 'sessions' | 'groups'>>(a: T): T
     if (!files.has(f)) files.set(f, `file ${files.size + 1}`);
     return files.get(f)!;
   };
+  const commands = new Map<string, string>();
+  const command = (c: string): string => {
+    if (!commands.has(c)) commands.set(c, `command ${commands.size + 1}`);
+    return commands.get(c)!;
+  };
   return {
     ...a,
     sessions: a.sessions.map((s) => ({ ...s, project: proj(s.project), sessionId: '' })),
@@ -24,16 +32,14 @@ export function redact<T extends Pick<Analysis, 'sessions' | 'groups'>>(a: T): T
         const base = { ...f, project: proj(f.project), sessionId: '' };
         if (f.kind === 'repeated_read') {
           const name = file(f.group);
-          return { ...base, group: name, detail: f.detail.replace(/^.*? read (\d+)×/, `${name} read $1×`) };
+          const rest = /read \d+× without an edit in between \([\d.]+k? tokens\)$/.exec(f.detail)?.[0] ?? 'read again';
+          return { ...base, group: name, detail: `${name} ${rest}` };
         }
-        // "npm test: 12.0k tokens, carried 4 more turns — npm test --all ./src" keeps the label only.
+        // "npm test: 12.0k tokens, carried 4 more turns — npm test --all ./src" keeps the start only.
         if (f.kind === 'large_output') {
-          // "python3 /Users/me/x.py" → "python3 file", "/opt/me/bin/tool" → "tool".
-          const group = f.group
-            .split(' ')
-            .map((w, i) => (i === 0 ? w.split(/[\\/]/).pop() || w : /[\\/.~]/.test(w) ? 'file' : w))
-            .join(' ');
-          return { ...base, group, detail: `${group}: ${f.detail.replace(/ — .*$/, '').replace(/^.*?: /, '')}` };
+          const group = publicLabel(f.group, command);
+          const rest = /^: [\d.]+k? tokens, carried \d+ more turns?/.exec(f.detail.slice(f.group.length))?.[0] ?? '';
+          return { ...base, group, detail: group + rest };
         }
         return base;
       }),
