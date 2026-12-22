@@ -217,7 +217,7 @@ npm run build      # emits dist/ for publishing
 node src/cli.ts --since 7d
 ```
 
-`node scripts/build-directory.mjs <folder>` builds the smaller edition for Anthropic's plugin directory from `directory/` and `src/plugin.ts`: the report and the warning only, for Claude Code only, without `fix`. It is not listed there: the directory takes hooks and scripts only from Verified organizations. The `claude-directory` branch holds a build of it.
+`node scripts/build-directory.mjs <folder>` builds the smaller edition for Anthropic's plugin directory from `directory/` and `src/plugin.ts`: the report and the warning only, for Claude Code only, without `fix`. The directory takes hooks and scripts only from Verified organizations, so that edition can't be listed yet (the `claude-directory` branch holds a build of it). `community/` is the text-only edition for everyone else: a skill that has Claude run the installed `token-doctor` command.
 
 `test/golden.test.ts` runs fixed logs for all three agents (`test/fixtures/golden`) through every output and compares the result with the files in `test/golden/`. After a change that is meant to alter the output, check the numbers, then refresh them with `UPDATE_GOLDEN=1 npm test`.
 

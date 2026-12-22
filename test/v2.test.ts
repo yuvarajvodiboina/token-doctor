@@ -960,3 +960,15 @@ test('fix treats a token-doctor plugin from any marketplace as the plugin', () =
   assert.equal(fix.pluginEnabled({ enabledPlugins: { 'token-doctor@claude-plugins-community': true } }), true);
   assert.equal(fix.pluginEnabled({ enabledPlugins: { 'token-doctor@x': false, 'other@token-doctor': true } }), false);
 });
+
+test('the community edition holds only text and an icon, and asks for nothing up front', () => {
+  const root = path.join(import.meta.dirname, '..', 'community');
+  const files = (fs.readdirSync(root, { recursive: true }) as string[]).map((f) => f.replaceAll('\\', '/')).filter((f) => fs.statSync(path.join(root, f)).isFile());
+  assert.deepEqual(files.sort(), ['.claude-plugin/icon.png', '.claude-plugin/plugin.json', 'LICENSE', 'README.md', 'skills/report/SKILL.md']);
+  const skill = fs.readFileSync(path.join(root, 'skills/report/SKILL.md'), 'utf8');
+  assert.doesNotMatch(skill, /^allowed-tools|!`|\bnpx\b|npm install/m);
+  // The command it gives Claude must be one the tool accepts.
+  const args = skill.match(/^token-doctor (.*)$/m)![1]!.split(' ');
+  const r = spawnSync(process.execPath, [CLI, ...args, '--dir', tempDir(), '--codex-dir', tempDir(), '--gemini-dir', tempDir()], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+});
