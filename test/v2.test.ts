@@ -1103,6 +1103,8 @@ test('the community edition holds only text and an icon, and leaves running the 
   const skill = fs.readFileSync(path.join(root, 'skills/report/SKILL.md'), 'utf8');
   assert.doesNotMatch(skill, /^allowed-tools|!`|\bnpx\b|npm install/m);
   assert.match(skill, /Do not run token-doctor or any other command/);
+  // The directory refuses commands that download and run a package, in the README too.
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /\b(npx|bunx|dlx)\b|npm install/);
   assert.doesNotMatch(skill, /Bash tool/);
   // The commands it gives the user must be ones the tool accepts.
   const commands = [...skill.matchAll(/^\|[^|]*\| `token-doctor ([^`]*)`/gm)].map((m) => m[1]!.split(' '));

@@ -31,7 +31,7 @@ While a limit is stopping you, Claude can't answer. Ask once the limit has reset
 
 ## Troubleshooting
 
-- **"command not found":** get token-doctor as described above, or put `npx` in front of the command: `npx token-doctor limit`.
+- **"command not found":** token-doctor is a separate tool that this plugin does not include or install. See "How it works" above.
 - **"No activity found":** try a longer period, such as `--since 90d`.
 
 ## Support
