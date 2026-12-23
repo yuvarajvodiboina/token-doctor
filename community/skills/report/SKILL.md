@@ -1,56 +1,53 @@
 ---
-description: Explain what used up a Claude Code usage limit the user hit, or where their tokens went in general, and what to change, using the token-doctor command-line tool if it is installed. Use when the user asks why they hit their usage limit, why a session used so many tokens, what costs the most, or for a token or usage report.
-argument-hint: "[--since 7d] [--project name] [--plan api] [--redact]"
+description: Explain a token-doctor report that the user has run and that is in the conversation, or give the command to run when there is none yet. Use when the user asks why they hit their Claude Code usage limit, why a session used so many tokens, what costs the most, or for a token or usage report.
+argument-hint: "[question or pasted report]"
 ---
 
 # Token Doctor report
 
-token-doctor is a command-line tool that reads the coding agent logs on the user's own computer, ranks why tokens were wasted, and gives a fix for each cause. It makes no network requests. This skill runs it and explains the result.
+token-doctor is a free command-line tool that ranks why a coding agent's tokens were wasted, and gives a fix for each cause. The user runs it themselves. This skill explains the report it prints.
 
-## 1. Get the report
+Do not run token-doctor or any other command for this skill, and do not open the user's session logs. Work only from a report the user has put in the conversation.
 
-**If they ask about a limit they hit** (why they hit it, why it ran out so fast, what used it up), run this with the Bash tool:
+## 1. If there is no report in the conversation yet
 
-```
-token-doctor limit
-```
+Give the user the one command that fits their question, then stop and wait for the report:
 
-- It explains the latest limit. Add `--weekly` for the weekly one, `--back 1` for the one before, and `--redact` to hide names.
-- If it answers `Unknown command "limit"`, the installed version is older than 0.5.0: say in one line that updating token-doctor adds this, and run the general report below with `--since 24h` instead.
-- It looks back 30 days; `--since 90d` looks further.
-- If it finds no limit, say so and run the general report.
+| They ask | Command |
+|---|---|
+| Why they hit a limit, or what used it up | `token-doctor limit` (add `--weekly` for the weekly limit, `--back 1` for the one before) |
+| Where their tokens went, or what costs the most | `token-doctor --compare --details --top 5` (add `--since 7d` for a week, `--since 24h` for a day, `--project name` for one project) |
 
-**For anything else**, run this, adding the options the user gave:
+Tell them in a few short lines:
 
-```
-token-doctor --read-only --compare --details --top 5
-```
+- In Claude Code, they can type an exclamation mark and then the command, as in "! token-doctor limit", and the report appears in this conversation. Or they can run it in their own terminal and paste the report here.
+- If the command is not found, https://www.npmjs.com/package/token-doctor shows how to get the tool. It needs Node.js 22.18 or later.
+- Adding `--redact` hides project, file and command names.
 
-- It covers the last 30 days. Add `--since 7d` for this week, `--since 24h` for today, or another period the user names.
-- `--project name` keeps one project, `--plan api` shows dollars instead of shares of usage, and `--redact` hides project, file and command names.
-- The user may be asked to allow the command. If they decline, go to step 3 without the report.
+If they would rather not run it, go to step 3.
 
-If the command is not found, tell the user in one line that a measured report needs the free token-doctor tool, that https://www.npmjs.com/package/token-doctor shows how to install it, and that it needs Node.js 22.18 or later. Do not install it for them. Then go to step 3.
-
-## 2. Explain it
+## 2. Explain the report
 
 For a limit:
 
 - One sentence first: what used up the limit, and how much of that was avoidable. Then the biggest one or two causes and the one change that helps most for each.
-- If the report says how much longer the limit would have lasted, say it, as an estimate. If it says something else probably used the limit too, say so: the logs on this computer can't show that use.
+- If the report says how much longer the limit would have lasted, say it, as an estimate. If it says something else probably used the limit too, say so: the report can't show that use.
 - Shares are of the use logged on this computer in that window. Write "30% of what you used", never "30% of your limit".
+- If the report says `Unknown command "limit"`, their version is older than 0.5.0: say in one line that updating token-doctor adds it.
 
 For the general report:
 
 - One sentence first: how much of their usage (or spend) was avoidable, and the biggest cause.
 - Then the top three causes, each with what it means in one line and the one change that helps most, using their own numbers and the commands or files the report names. Keep the report's own terms, such as how long a cache lasts.
-- Say in one line whether things got better or worse than the period before, if there was any activity in it.
-- Do not invent numbers or causes that are not in the report. If it says no activity was found, say so and suggest `--since 90d`.
-- The "Next steps" at the end of the report are commands for the user's own terminal. Mention `token-doctor --open`, which shows the same report with charts in the browser. Do not run them.
+- Say in one line whether things got better or worse than the period before, if the report compares them.
+- If it says no activity was found, say so and suggest adding `--since 90d`.
+- The "Next steps" at the end of the report are commands for the user to run. Mention `--open`, which shows the same report with charts in the browser.
+
+Do not invent numbers or causes that are not in the report.
 
 ## 3. Without a report
 
-Say clearly that this is general advice and not measured from their logs. Give the causes that fit what they describe, most common first:
+Say clearly that this is general advice and not measured from their usage. Give the causes that fit what they describe, most common first:
 
 | Cause | What happens | What helps |
 |---|---|---|

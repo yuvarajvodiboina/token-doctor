@@ -2,7 +2,7 @@
   "name": "token-doctor",
   "displayName": "Token Doctor",
   "version": "0.5.0",
-  "description": "Find out why Claude Code uses up your tokens or usage limits, and what to change. Claude runs the free token-doctor command-line tool, if you have installed it, and explains its ranked report; without it, Claude walks you through the usual causes.",
+  "description": "Find out why Claude Code uses up your tokens or usage limits, and what to change. You run the free token-doctor command-line tool, and Claude explains its ranked report; without a report, Claude walks you through the usual causes.",
   "author": {
     "name": "Yuvaraj Vodiboina",
     "url": "https://github.com/yuvarajvodiboina"

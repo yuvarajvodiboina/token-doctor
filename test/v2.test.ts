@@ -1096,14 +1096,16 @@ test('fix treats a token-doctor plugin from any marketplace as the plugin', () =
   assert.equal(fix.pluginEnabled({ enabledPlugins: { 'token-doctor@x': false, 'other@token-doctor': true } }), false);
 });
 
-test('the community edition holds only text and an icon, and asks for nothing up front', () => {
+test('the community edition holds only text and an icon, and leaves running the tool to the user', () => {
   const root = path.join(import.meta.dirname, '..', 'community');
   const files = (fs.readdirSync(root, { recursive: true }) as string[]).map((f) => f.replaceAll('\\', '/')).filter((f) => fs.statSync(path.join(root, f)).isFile());
   assert.deepEqual(files.sort(), ['.claude-plugin/icon.png', '.claude-plugin/plugin.json', 'LICENSE', 'README.md', 'skills/report/SKILL.md']);
   const skill = fs.readFileSync(path.join(root, 'skills/report/SKILL.md'), 'utf8');
   assert.doesNotMatch(skill, /^allowed-tools|!`|\bnpx\b|npm install/m);
-  // The commands it gives Claude must be ones the tool accepts.
-  const commands = [...skill.matchAll(/^```\ntoken-doctor (.*)\n```$/gm)].map((m) => m[1]!.split(' '));
+  assert.match(skill, /Do not run token-doctor or any other command/);
+  assert.doesNotMatch(skill, /Bash tool/);
+  // The commands it gives the user must be ones the tool accepts.
+  const commands = [...skill.matchAll(/^\|[^|]*\| `token-doctor ([^`]*)`/gm)].map((m) => m[1]!.split(' '));
   assert.equal(commands.length, 2);
   for (const args of commands) {
     const none = tempDir();
